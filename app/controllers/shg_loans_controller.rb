@@ -605,7 +605,10 @@ class ShgLoansController < ApplicationController
           crp_identifier = loan_crp_identifier(loan)
           crp_name = loan_crp_name(loan)
 
-          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, due_date, principal, interest, due, paid|
+          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
+            # Same collection date the loan page shows (from the SHG linkage date),
+            # even if the saved EMI row still has an older date.
+            due_date = loan.collection_due_date(installment_no) || saved_due_date
             remaining = due.to_d - paid.to_d
             stream << CSV.generate_line([
               loan.shg.state.name,

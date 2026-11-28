@@ -144,6 +144,28 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_select "input[name='shg_loan[distribution_date]'][min='2026-08-01']"
   end
 
+  test "emi schedule excel uses the linkage date rule even when saved dates are old" do
+    @other_shg.update_columns(linkage_date: Date.new(2026, 8, 25))
+    member = ShgMember.create!(
+      shg: @other_shg, occupation: Occupation.create!(name: "Excel Occupation"), activity: Activity.create!(name: "Excel Activity"),
+      name: "Excel Member", spouse_father_name: "Excel Guardian", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543283", monthly_income: 10_000, aadhaar_no: "123456789083"
+    )
+    loan = ShgLoan.create!(
+      shg: @other_shg, shg_member: member, activity: member.activity,
+      loan_status: LoanStatus.create!(name: "Excel Active", code: "EXA"), created_by: @admin,
+      distribution_date: Date.new(2026, 8, 25), geography_type: "Rural", loan_term_type: "Monthly",
+      loan_term: 2, principal_amount: 2_000, interest_percent: 1.0
+    )
+    loan.shg_loan_emis.find_by(installment_no: 1).update_columns(due_date: Date.new(2026, 9, 25))
+    login_as(@admin)
+
+    get emi_schedule_export_shg_loans_path
+    rows = CSV.parse(response.body, headers: true).select { |row| row["Member"] == "Excel Member" }
+    assert_equal [ "25/10/2026", "25/11/2026" ], rows.map { |row| row["Collection Due Date"] }
+    assert_equal "Oct 2026", rows.first["Collection Month"]
+  end
+
   test "emi schedule excel lists each installment with its collection date" do
     login_as(@admin)
 
