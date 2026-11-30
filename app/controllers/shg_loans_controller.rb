@@ -17,6 +17,19 @@ class ShgLoansController < ApplicationController
     loan_term_type loan_term principal_amount interest_percent active
   ].freeze
   LOAN_PREFILL_SESSION_KEY = :shg_loan_prefill_params
+  COLLECTION_HEADERS = [
+    "State", "District", "Block", "Village", "SHG Name", "Linkage Date", "Member", "Loan No",
+    "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "Principal",
+    "Total Payable", "Total Collected", "Total Remaining", "Loan Record Status"
+  ].freeze
+  EMI_SCHEDULE_HEADERS = [
+    "State", "District", "Block", "Village", "SHG Name", "Linkage Date", "Member", "Loan No",
+    "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "First Collection Date",
+    "Principal", "Interest", "Total Payable",
+    "Principal Collected", "Interest Collected", "Total Collected",
+    "Principal Remaining", "Interest Remaining", "Total Remaining",
+    "Loan Record Status", "Member Status"
+  ].freeze
 
   IMPORT_BATCH_SIZE = 2_000
   PLACEHOLDER_IMPORT_LOAN_VALUES = %w[ww].freeze
@@ -50,6 +63,11 @@ class ShgLoansController < ApplicationController
 
   def emi_schedule_export
     stream_emi_schedule_csv(loan_number_ordered_loans(filtered_loans(preload_emis: false)))
+  end
+
+  def collection_export
+    from_month, to_month = collection_month_range
+    stream_collection_csv(loan_number_ordered_loans(filtered_loans(preload_emis: false)), from_month, to_month)
   end
 
   def loan_no_check_export
@@ -581,15 +599,17 @@ class ShgLoansController < ApplicationController
     end
   end
 
-  # One row per EMI, with collection dates from the SHG linkage date.
+  # One line per loan: the loan's totals (collected and remaining, split into
+  # principal and interest), then Due / Paid / Remaining for every collection
+  # month. Months come from the SHG linkage date, as on the loan page.
   def stream_emi_schedule_csv(loans)
+    months = emi_schedule_months(loans)
+
     stream_csv("emi-collection-schedule-#{Date.current}.csv") do |stream|
-      stream << CSV.generate_line([
-        "State", "District", "Block", "Village", "SHG Name", "Linkage Date", "Member", "Loan No",
-        "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "Installment No",
-        "Collection Due Date", "Collection Month", "Principal", "Interest", "Due Amount",
-        "Paid Amount", "Remaining", "Collection Status", "Loan Record Status", "Member Status"
-      ])
+      stream << CSV.generate_line(EMI_SCHEDULE_HEADERS + months.flat_map do |month|
+        label = month.strftime("%b %Y")
+        [ "#{label} Due", "#{label} Paid", "#{label} Remaining" ]
+      end)
 
       each_ordered_batch(loans) do |batch|
         # Plain values instead of EMI records keep this large export fast.
@@ -597,46 +617,176 @@ class ShgLoansController < ApplicationController
           .order(:shg_loan_id, :installment_no)
           .pluck(:shg_loan_id, :installment_no, :due_date, :principal_amount, :interest_amount, :due_amount, :paid_amount)
           .group_by(&:first)
-        batch.each do |loan|
-          loan_status = record_status_label(loan)
-          member_status = record_status_label(loan.shg_member)
-          linkage_date = formatted_import_date(loan.shg.linkage_date)
-          distribution_date = formatted_import_date(loan.distribution_date)
-          crp_identifier = loan_crp_identifier(loan)
-          crp_name = loan_crp_name(loan)
 
-          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
-            # Same collection date the loan page shows (from the SHG linkage date),
-            # even if the saved EMI row still has an older date.
+        batch.each do |loan|
+          stream << CSV.generate_line(emi_schedule_row(loan, emis_by_loan.fetch(loan.id, []), months))
+        end
+      end
+    end
+  end
+
+  def emi_schedule_row(loan, emis, months)
+    totals = Hash.new(0.to_d)
+    by_month = Hash.new { |hash, key| hash[key] = { due: 0.to_d, paid: 0.to_d } }
+
+    emis.each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
+      principal = principal.to_d
+      interest = interest.to_d
+      paid = paid.to_d
+      # Payments clear the interest part of an installment first, as on the Loans page.
+      interest_paid = [ paid, interest ].min
+      principal_paid = [ [ paid - interest_paid, 0 ].max, principal ].min
+
+      totals[:principal] += principal
+      totals[:interest] += interest
+      totals[:due] += due.to_d
+      totals[:paid] += paid
+      totals[:principal_paid] += principal_paid
+      totals[:interest_paid] += interest_paid
+
+      due_date = loan.collection_due_date(installment_no) || saved_due_date
+      next unless due_date
+
+      by_month[due_date.beginning_of_month][:due] += due.to_d
+      by_month[due_date.beginning_of_month][:paid] += paid
+    end
+
+    [
+      loan.shg.state.name,
+      loan.shg.district.name,
+      loan.shg.block.name,
+      loan.shg.village.name,
+      loan.shg.name,
+      formatted_import_date(loan.shg.linkage_date),
+      loan.shg_member.name,
+      loan.shg_member.loan_no,
+      loan_crp_identifier(loan),
+      loan_crp_name(loan),
+      formatted_import_date(loan.distribution_date),
+      loan.loan_term_type,
+      loan.loan_term,
+      formatted_import_date(loan.collection_start_date),
+      totals[:principal],
+      totals[:interest],
+      totals[:due],
+      totals[:principal_paid],
+      totals[:interest_paid],
+      totals[:paid],
+      totals[:principal] - totals[:principal_paid],
+      totals[:interest] - totals[:interest_paid],
+      totals[:due] - totals[:paid],
+      record_status_label(loan),
+      record_status_label(loan.shg_member)
+    ] + months.flat_map do |month|
+      next [ nil, nil, nil ] unless by_month.key?(month)
+
+      amounts = by_month[month]
+      [ amounts[:due], amounts[:paid], amounts[:due] - amounts[:paid] ]
+    end
+  end
+
+  # Every collection month across the exported loans, first to last.
+  def emi_schedule_months(loans)
+    scope = loans.except(:select, :includes, :preload, :eager_load, :order).joins(:shg)
+    loan_rows = scope.pluck("shg_loans.id", "shgs.linkage_date", "shg_loans.distribution_date", "shg_loans.loan_term_type")
+    return [] if loan_rows.empty?
+
+    last_installments = ShgLoanEmi.where(shg_loan_id: scope.select("shg_loans.id")).group(:shg_loan_id).maximum(:installment_no)
+    first_month = nil
+    last_month = nil
+
+    loan_rows.each do |loan_id, linkage_date, distribution_date, term_type|
+      installments = last_installments[loan_id].to_i
+      next if installments <= 0
+
+      interval = emi_interval_months_for(term_type)
+      start_date = linkage_date || distribution_date
+      first = ShgLoan.collection_due_date_for(start_date, installment_no: 1, interval_months: interval)&.beginning_of_month
+      last = ShgLoan.collection_due_date_for(start_date, installment_no: installments, interval_months: interval)&.beginning_of_month
+      next unless first && last
+
+      first_month = first if first_month.nil? || first < first_month
+      last_month = last if last_month.nil? || last > last_month
+    end
+    return [] unless first_month
+
+    months = []
+    month = first_month
+    while month <= last_month
+      months << month
+      month = month.next_month
+    end
+    months
+  end
+
+  # "YYYY-MM" months from the Collection Excel form; this month when not chosen.
+  def collection_month_range
+    from_month = parsed_collection_month(params[:collection_from]) || Date.current.beginning_of_month
+    to_month = parsed_collection_month(params[:collection_to]) || from_month
+    from_month <= to_month ? [ from_month, to_month ] : [ to_month, from_month ]
+  end
+
+  def parsed_collection_month(value)
+    match = value.to_s.strip.match(/\A(\d{4})-(\d{1,2})\z/)
+    match && Date.new(match[1].to_i, match[2].to_i, 1)
+  rescue Date::Error
+    nil
+  end
+
+  # One line per loan that has a collection in the chosen months: key loan
+  # details and totals, then Due / Paid / Remaining for those months. Months
+  # come from the SHG linkage date, as on the loan page.
+  def stream_collection_csv(loans, from_month, to_month)
+    label = from_month == to_month ? from_month.strftime("%b %Y") : "#{from_month.strftime('%b %Y')} - #{to_month.strftime('%b %Y')}"
+    range = from_month..to_month.end_of_month
+
+    stream_csv("collection-#{from_month.strftime('%Y-%m')}-to-#{to_month.strftime('%Y-%m')}.csv") do |stream|
+      stream << CSV.generate_line(COLLECTION_HEADERS + [ "#{label} Due", "#{label} Paid", "#{label} Remaining" ])
+
+      each_ordered_batch(loans) do |batch|
+        emis_by_loan = ShgLoanEmi.where(shg_loan_id: batch.map(&:id))
+          .pluck(:shg_loan_id, :installment_no, :due_date, :due_amount, :paid_amount)
+          .group_by(&:first)
+
+        batch.each do |loan|
+          total_due = total_paid = range_due = range_paid = 0.to_d
+          in_range = false
+
+          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, due, paid|
+            total_due += due.to_d
+            total_paid += paid.to_d
             due_date = loan.collection_due_date(installment_no) || saved_due_date
-            remaining = due.to_d - paid.to_d
-            stream << CSV.generate_line([
-              loan.shg.state.name,
-              loan.shg.district.name,
-              loan.shg.block.name,
-              loan.shg.village.name,
-              loan.shg.name,
-              linkage_date,
-              loan.shg_member.name,
-              loan.shg_member.loan_no,
-              crp_identifier,
-              crp_name,
-              distribution_date,
-              loan.loan_term_type,
-              loan.loan_term,
-              installment_no,
-              formatted_import_date(due_date),
-              due_date&.strftime("%b %Y"),
-              principal,
-              interest,
-              due,
-              paid,
-              remaining,
-              remaining.positive? ? "Pending" : "Paid",
-              loan_status,
-              member_status
-            ])
+            next unless due_date && range.cover?(due_date)
+
+            in_range = true
+            range_due += due.to_d
+            range_paid += paid.to_d
           end
+          next unless in_range
+
+          stream << CSV.generate_line([
+            loan.shg.state.name,
+            loan.shg.district.name,
+            loan.shg.block.name,
+            loan.shg.village.name,
+            loan.shg.name,
+            formatted_import_date(loan.shg.linkage_date),
+            loan.shg_member.name,
+            loan.shg_member.loan_no,
+            loan_crp_identifier(loan),
+            loan_crp_name(loan),
+            formatted_import_date(loan.distribution_date),
+            loan.loan_term_type,
+            loan.loan_term,
+            loan.principal_amount,
+            total_due,
+            total_paid,
+            total_due - total_paid,
+            record_status_label(loan),
+            range_due,
+            range_paid,
+            range_due - range_paid
+          ])
         end
       end
     end

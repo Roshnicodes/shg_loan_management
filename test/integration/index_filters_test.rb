@@ -103,7 +103,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
 
     {
       export_shg_loans_path => "Loan Record Status",
-      emi_schedule_export_shg_loans_path => "Collection Due Date",
+      emi_schedule_export_shg_loans_path => "Total Remaining",
       loan_no_check_export_shg_loans_path => "Loan No",
       export_shg_members_path => "Record Status",
       export_shgs_path => "Record Status",
@@ -144,7 +144,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_select "input[name='shg_loan[distribution_date]'][min='2026-08-01']"
   end
 
-  test "emi schedule excel uses the linkage date rule even when saved dates are old" do
+  test "emi schedule excel has one line per loan with totals and month columns" do
     @other_shg.update_columns(linkage_date: Date.new(2026, 8, 25))
     member = ShgMember.create!(
       shg: @other_shg, occupation: Occupation.create!(name: "Excel Occupation"), activity: Activity.create!(name: "Excel Activity"),
@@ -157,21 +157,69 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
       distribution_date: Date.new(2026, 8, 25), geography_type: "Rural", loan_term_type: "Monthly",
       loan_term: 2, principal_amount: 2_000, interest_percent: 1.0
     )
-    loan.shg_loan_emis.find_by(installment_no: 1).update_columns(due_date: Date.new(2026, 9, 25))
+    first_emi = loan.shg_loan_emis.find_by(installment_no: 1)
+    # Saved date still on the old rule, and part of the first EMI paid.
+    first_emi.update_columns(due_date: Date.new(2026, 9, 25), paid_amount: 600)
     login_as(@admin)
 
     get emi_schedule_export_shg_loans_path
     rows = CSV.parse(response.body, headers: true).select { |row| row["Member"] == "Excel Member" }
-    assert_equal [ "25/10/2026", "25/11/2026" ], rows.map { |row| row["Collection Due Date"] }
-    assert_equal "Oct 2026", rows.first["Collection Month"]
+    assert_equal 1, rows.size
+    row = rows.first
+    assert_equal "25/10/2026", row["First Collection Date"]
+    assert_equal 2_000, row["Principal"].to_d
+    assert_equal 30, row["Interest"].to_d
+    assert_equal 600, row["Total Collected"].to_d
+    assert_equal 20, row["Interest Collected"].to_d
+    assert_equal 580, row["Principal Collected"].to_d
+    assert_equal 1_430, row["Total Remaining"].to_d
+    assert_equal 1_420, row["Principal Remaining"].to_d
+    assert_equal 10, row["Interest Remaining"].to_d
+
+    assert_equal [ 1_020, 600, 420 ], [ row["Oct 2026 Due"], row["Oct 2026 Paid"], row["Oct 2026 Remaining"] ].map(&:to_d)
+    assert_equal [ 1_010, 0, 1_010 ], [ row["Nov 2026 Due"], row["Nov 2026 Paid"], row["Nov 2026 Remaining"] ].map(&:to_d)
+    assert_nil row["Sep 2026 Due"]
   end
 
-  test "emi schedule excel lists each installment with its collection date" do
+  test "collection excel has one line per loan with the chosen months in the last 3 columns" do
+    @other_shg.update_columns(linkage_date: Date.new(2026, 8, 25))
+    member = ShgMember.create!(
+      shg: @other_shg, occupation: Occupation.create!(name: "Collection Occupation"), activity: Activity.create!(name: "Collection Activity"),
+      name: "Collection Member", spouse_father_name: "Collection Guardian", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543284", monthly_income: 10_000, aadhaar_no: "123456789084"
+    )
+    loan = ShgLoan.create!(
+      shg: @other_shg, shg_member: member, activity: member.activity,
+      loan_status: LoanStatus.create!(name: "Collection Active", code: "COA"), created_by: @admin,
+      distribution_date: Date.new(2026, 8, 25), geography_type: "Rural", loan_term_type: "Monthly",
+      loan_term: 4, principal_amount: 4_000, interest_percent: 1.0
+    )
+    # Saved date still on the old rule; part of the first EMI paid.
+    loan.shg_loan_emis.find_by(installment_no: 1).update_columns(due_date: Date.new(2026, 9, 25), paid_amount: 600)
     login_as(@admin)
 
-    get emi_schedule_export_shg_loans_path
+    get collection_export_shg_loans_path(collection_from: "2026-10", collection_to: "2026-11")
     assert_response :success
-    assert_includes response.body.lines.first, "Collection Due Date"
+    rows = CSV.parse(response.body, headers: true)
+    assert_equal [ "Oct 2026 - Nov 2026 Due", "Oct 2026 - Nov 2026 Paid", "Oct 2026 - Nov 2026 Remaining" ], rows.headers.last(3)
+
+    row = rows.find { |r| r["Member"] == "Collection Member" }
+    # EMIs: Oct 1040, Nov 1030, Dec 1020, Jan 1010 (reducing balance, 1%).
+    assert_equal [ 2_070, 600, 1_470 ], rows.headers.last(3).map { |h| row[h].to_d }
+    assert_equal 4_100, row["Total Payable"].to_d
+    assert_equal 600, row["Total Collected"].to_d
+    assert_equal 3_500, row["Total Remaining"].to_d
+
+    get collection_export_shg_loans_path(collection_from: "2027-03", collection_to: "2027-04")
+    assert_nil CSV.parse(response.body, headers: true).find { |r| r["Member"] == "Collection Member" }
+  end
+
+  test "loans page has the collection excel month form" do
+    login_as(@admin)
+
+    get shg_loans_path
+    assert_select "form.collection-export-form[action='#{collection_export_shg_loans_path}'] input[type='month'][name='collection_from']"
+    assert_select "form.collection-export-form input[type='month'][name='collection_to']"
   end
 
   private

@@ -105,6 +105,7 @@ Rails.application.routes.draw do
       get :export
       get :loan_no_check_export
       get :emi_schedule_export
+      get :collection_export
       get :import, action: :new_import
       post :import
       patch :bulk_disable
