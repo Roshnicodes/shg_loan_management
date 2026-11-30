@@ -7,13 +7,13 @@
     <div class="action-row">
       <%= link_to "Export CSV", export_shg_loans_path(request.query_parameters), class: "secondary-link" %>
       <%= link_to "Loan No Check Excel", loan_no_check_export_shg_loans_path(request.query_parameters), class: "secondary-link" %>
-      <%= link_to "EMI Schedule Excel", emi_schedule_export_shg_loans_path(request.query_parameters), class: "secondary-link" %>
       <%= form_with url: collection_export_shg_loans_path, method: :get, class: "collection-export-form", data: { turbo: false } do |form| %>
         <% request.query_parameters.except("collection_from", "collection_to", "page", "commit").each do |key, value| %>
           <% Array(value).compact_blank.each do |item| %><%= hidden_field_tag(value.is_a?(Array) ? "#{key}[]" : key, item, id: nil) %><% end %>
         <% end %>
-        <label><span>From</span><%= month_field_tag :collection_from, params[:collection_from].presence || Date.current.strftime("%Y-%m"), id: "collection_from" %></label>
-        <label><span>To</span><%= month_field_tag :collection_to, params[:collection_to].presence || Date.current.strftime("%Y-%m"), id: "collection_to" %></label>
+        <label><span>From</span><%= month_field_tag :collection_from, params[:collection_from], id: "collection_from" %></label>
+        <label><span>To</span><%= month_field_tag :collection_to, params[:collection_to], id: "collection_to" %></label>
+        <%= button_tag "EMI Schedule Excel", type: "submit", name: nil, class: "secondary-link", formaction: emi_schedule_export_shg_loans_path %>
         <%= form.submit "Collection Excel", class: "secondary-link", name: nil %>
       <% end %>
       <% if can_bulk_delete_records? %>

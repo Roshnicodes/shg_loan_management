@@ -166,6 +166,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     rows = CSV.parse(response.body, headers: true).select { |row| row["Member"] == "Excel Member" }
     assert_equal 1, rows.size
     row = rows.first
+    assert_not_includes rows.first.headers, "Linkage Date"
     assert_equal "25/10/2026", row["First Collection Date"]
     assert_equal 2_000, row["Principal"].to_d
     assert_equal 30, row["Interest"].to_d
@@ -176,9 +177,18 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_equal 1_420, row["Principal Remaining"].to_d
     assert_equal 10, row["Interest Remaining"].to_d
 
-    assert_equal [ 1_020, 600, 420 ], [ row["Oct 2026 Due"], row["Oct 2026 Paid"], row["Oct 2026 Remaining"] ].map(&:to_d)
-    assert_equal [ 1_010, 0, 1_010 ], [ row["Nov 2026 Due"], row["Nov 2026 Paid"], row["Nov 2026 Remaining"] ].map(&:to_d)
+    assert_equal 1_020, row["Oct 2026 Due"].to_d
+    assert_equal 1_010, row["Nov 2026 Due"].to_d
     assert_nil row["Sep 2026 Due"]
+    assert_not rows.first.headers.any? { |header| header.end_with?(" Paid", " Remaining") && header.match?(/\A[A-Z][a-z]{2} \d{4} /) }
+
+    get emi_schedule_export_shg_loans_path(collection_from: "2026-11", collection_to: "2026-11")
+    ranged = CSV.parse(response.body, headers: true)
+    assert_equal [ "Nov 2026 Due" ], ranged.headers.grep(/\A[A-Z][a-z]{2} \d{4} Due\z/)
+    assert_equal 1_010, ranged.find { |r| r["Member"] == "Excel Member" }["Nov 2026 Due"].to_d
+
+    get emi_schedule_export_shg_loans_path(collection_from: "2027-05", collection_to: "2027-06")
+    assert_nil CSV.parse(response.body, headers: true).find { |r| r["Member"] == "Excel Member" }
   end
 
   test "collection excel has one line per loan with the chosen months in the last 3 columns" do
@@ -196,6 +206,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     )
     # Saved date still on the old rule; part of the first EMI paid.
     loan.shg_loan_emis.find_by(installment_no: 1).update_columns(due_date: Date.new(2026, 9, 25), paid_amount: 600)
+    member.update_columns(loan_no: "#{ShgMember::LOAN_NO_PREFIX}-1469")
     login_as(@admin)
 
     get collection_export_shg_loans_path(collection_from: "2026-10", collection_to: "2026-11")
@@ -204,11 +215,20 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_equal [ "Oct 2026 - Nov 2026 Due", "Oct 2026 - Nov 2026 Paid", "Oct 2026 - Nov 2026 Remaining" ], rows.headers.last(3)
 
     row = rows.find { |r| r["Member"] == "Collection Member" }
+    assert_equal "1469", row["Loan Serial No"]
     # EMIs: Oct 1040, Nov 1030, Dec 1020, Jan 1010 (reducing balance, 1%).
     assert_equal [ 2_070, 600, 1_470 ], rows.headers.last(3).map { |h| row[h].to_d }
     assert_equal 4_100, row["Total Payable"].to_d
     assert_equal 600, row["Total Collected"].to_d
     assert_equal 3_500, row["Total Remaining"].to_d
+    assert_equal 4_000, row["Principal"].to_d
+    assert_equal 100, row["Interest"].to_d
+    assert_equal 40, row["Interest Collected"].to_d
+    assert_equal 560, row["Principal Collected"].to_d
+    assert_not_includes rows.headers, "Linkage Date"
+    assert_equal [ "Member", "Loan Serial No", "Loan No" ], rows.headers[5, 3]
+    assert_equal [ "Principal", "Interest", "Total Payable", "Interest Collected", "Principal Collected", "Total Collected", "Total Remaining" ],
+      rows.headers[13, 7]
 
     get collection_export_shg_loans_path(collection_from: "2027-03", collection_to: "2027-04")
     assert_nil CSV.parse(response.body, headers: true).find { |r| r["Member"] == "Collection Member" }
@@ -220,6 +240,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     get shg_loans_path
     assert_select "form.collection-export-form[action='#{collection_export_shg_loans_path}'] input[type='month'][name='collection_from']"
     assert_select "form.collection-export-form input[type='month'][name='collection_to']"
+    assert_select "form.collection-export-form button[formaction='#{emi_schedule_export_shg_loans_path}']", text: "EMI Schedule Excel"
   end
 
   private

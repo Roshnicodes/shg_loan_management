@@ -18,12 +18,13 @@ class ShgLoansController < ApplicationController
   ].freeze
   LOAN_PREFILL_SESSION_KEY = :shg_loan_prefill_params
   COLLECTION_HEADERS = [
-    "State", "District", "Block", "Village", "SHG Name", "Linkage Date", "Member", "Loan No",
-    "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "Principal",
-    "Total Payable", "Total Collected", "Total Remaining", "Loan Record Status"
+    "State", "District", "Block", "Village", "SHG Name", "Member", "Loan Serial No", "Loan No",
+    "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "Principal", "Interest",
+    "Total Payable", "Interest Collected", "Principal Collected", "Total Collected", "Total Remaining",
+    "Loan Record Status"
   ].freeze
   EMI_SCHEDULE_HEADERS = [
-    "State", "District", "Block", "Village", "SHG Name", "Linkage Date", "Member", "Loan No",
+    "State", "District", "Block", "Village", "SHG Name", "Member", "Loan No",
     "CRP ID", "CRPName", "Disbursement Date", "Term Type", "Loan term", "First Collection Date",
     "Principal", "Interest", "Total Payable",
     "Principal Collected", "Interest Collected", "Total Collected",
@@ -62,7 +63,7 @@ class ShgLoansController < ApplicationController
   end
 
   def emi_schedule_export
-    stream_emi_schedule_csv(loan_number_ordered_loans(filtered_loans(preload_emis: false)))
+    stream_emi_schedule_csv(loan_number_ordered_loans(filtered_loans(preload_emis: false)), chosen_month_range)
   end
 
   def collection_export
@@ -600,16 +601,15 @@ class ShgLoansController < ApplicationController
   end
 
   # One line per loan: the loan's totals (collected and remaining, split into
-  # principal and interest), then Due / Paid / Remaining for every collection
-  # month. Months come from the SHG linkage date, as on the loan page.
-  def stream_emi_schedule_csv(loans)
+  # principal and interest), then the amount due in each collection month.
+  # Months come from the SHG linkage date, as on the loan page. With From/To
+  # months chosen, only those months and the loans due in them are included.
+  def stream_emi_schedule_csv(loans, month_range = nil)
     months = emi_schedule_months(loans)
+    months = months.select { |month| month_range.cover?(month) } if month_range
 
     stream_csv("emi-collection-schedule-#{Date.current}.csv") do |stream|
-      stream << CSV.generate_line(EMI_SCHEDULE_HEADERS + months.flat_map do |month|
-        label = month.strftime("%b %Y")
-        [ "#{label} Due", "#{label} Paid", "#{label} Remaining" ]
-      end)
+      stream << CSV.generate_line(EMI_SCHEDULE_HEADERS + months.map { |month| "#{month.strftime('%b %Y')} Due" })
 
       each_ordered_batch(loans) do |batch|
         # Plain values instead of EMI records keep this large export fast.
@@ -619,15 +619,16 @@ class ShgLoansController < ApplicationController
           .group_by(&:first)
 
         batch.each do |loan|
-          stream << CSV.generate_line(emi_schedule_row(loan, emis_by_loan.fetch(loan.id, []), months))
+          row = emi_schedule_row(loan, emis_by_loan.fetch(loan.id, []), months, skip_without_months: month_range.present?)
+          stream << CSV.generate_line(row) if row
         end
       end
     end
   end
 
-  def emi_schedule_row(loan, emis, months)
+  def emi_schedule_row(loan, emis, months, skip_without_months: false)
     totals = Hash.new(0.to_d)
-    by_month = Hash.new { |hash, key| hash[key] = { due: 0.to_d, paid: 0.to_d } }
+    by_month = Hash.new { |hash, key| hash[key] = { due: 0.to_d } }
 
     emis.each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
       principal = principal.to_d
@@ -648,8 +649,8 @@ class ShgLoansController < ApplicationController
       next unless due_date
 
       by_month[due_date.beginning_of_month][:due] += due.to_d
-      by_month[due_date.beginning_of_month][:paid] += paid
     end
+    return if skip_without_months && months.none? { |month| by_month.key?(month) }
 
     [
       loan.shg.state.name,
@@ -657,7 +658,6 @@ class ShgLoansController < ApplicationController
       loan.shg.block.name,
       loan.shg.village.name,
       loan.shg.name,
-      formatted_import_date(loan.shg.linkage_date),
       loan.shg_member.name,
       loan.shg_member.loan_no,
       loan_crp_identifier(loan),
@@ -677,12 +677,7 @@ class ShgLoansController < ApplicationController
       totals[:due] - totals[:paid],
       record_status_label(loan),
       record_status_label(loan.shg_member)
-    ] + months.flat_map do |month|
-      next [ nil, nil, nil ] unless by_month.key?(month)
-
-      amounts = by_month[month]
-      [ amounts[:due], amounts[:paid], amounts[:due] - amounts[:paid] ]
-    end
+    ] + months.map { |month| by_month.key?(month) ? by_month[month][:due] : nil }
   end
 
   # Every collection month across the exported loans, first to last.
@@ -719,11 +714,28 @@ class ShgLoansController < ApplicationController
     months
   end
 
-  # "YYYY-MM" months from the Collection Excel form; this month when not chosen.
+  # "YYYY-MM" months from the From/To boxes; this month when not chosen.
   def collection_month_range
     from_month = parsed_collection_month(params[:collection_from]) || Date.current.beginning_of_month
     to_month = parsed_collection_month(params[:collection_to]) || from_month
     from_month <= to_month ? [ from_month, to_month ] : [ to_month, from_month ]
+  end
+
+  # The number part of a loan number: ASAWO26-1469 -> 1469.
+  def loan_serial_no(loan_no)
+    loan_no.to_s[/-(\d+)\z/, 1]&.to_i
+  end
+
+  # The From/To months as a range of month starts, or nil when none were chosen.
+  def chosen_month_range
+    from_month = parsed_collection_month(params[:collection_from])
+    to_month = parsed_collection_month(params[:collection_to])
+    return if from_month.nil? && to_month.nil?
+
+    from_month ||= to_month
+    to_month ||= from_month
+    from_month, to_month = to_month, from_month if from_month > to_month
+    from_month..to_month
   end
 
   def parsed_collection_month(value)
@@ -745,16 +757,23 @@ class ShgLoansController < ApplicationController
 
       each_ordered_batch(loans) do |batch|
         emis_by_loan = ShgLoanEmi.where(shg_loan_id: batch.map(&:id))
-          .pluck(:shg_loan_id, :installment_no, :due_date, :due_amount, :paid_amount)
+          .pluck(:shg_loan_id, :installment_no, :due_date, :principal_amount, :interest_amount, :due_amount, :paid_amount)
           .group_by(&:first)
 
         batch.each do |loan|
           total_due = total_paid = range_due = range_paid = 0.to_d
+          total_principal = total_interest = principal_paid = interest_paid = 0.to_d
           in_range = false
 
-          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, due, paid|
+          emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
             total_due += due.to_d
             total_paid += paid.to_d
+            total_principal += principal.to_d
+            total_interest += interest.to_d
+            # Payments clear the interest part of an installment first, as on the Loans page.
+            emi_interest_paid = [ paid.to_d, interest.to_d ].min
+            interest_paid += emi_interest_paid
+            principal_paid += [ [ paid.to_d - emi_interest_paid, 0 ].max, principal.to_d ].min
             due_date = loan.collection_due_date(installment_no) || saved_due_date
             next unless due_date && range.cover?(due_date)
 
@@ -770,16 +789,19 @@ class ShgLoansController < ApplicationController
             loan.shg.block.name,
             loan.shg.village.name,
             loan.shg.name,
-            formatted_import_date(loan.shg.linkage_date),
             loan.shg_member.name,
+            loan_serial_no(loan.shg_member.loan_no),
             loan.shg_member.loan_no,
             loan_crp_identifier(loan),
             loan_crp_name(loan),
             formatted_import_date(loan.distribution_date),
             loan.loan_term_type,
             loan.loan_term,
-            loan.principal_amount,
+            total_principal,
+            total_interest,
             total_due,
+            interest_paid,
+            principal_paid,
             total_paid,
             total_due - total_paid,
             record_status_label(loan),

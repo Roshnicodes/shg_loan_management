@@ -230,16 +230,16 @@ module ApplicationHelper
     end
   end
 
+  # Unpaid installments past their due date show as Overdue, never as Paid.
   def display_emi_status(emi)
-    return "Paid" if emi.status == "overdue" || emi.overdue?
+    return "Paid" unless emi.remaining_amount.positive?
+    return "Overdue" if emi.overdue?
 
-    emi.status.to_s.titleize
+    "Pending"
   end
 
   def display_emi_status_class(emi)
-    return "paid" if emi.status == "overdue" || emi.overdue?
-
-    emi.status
+    display_emi_status(emi).downcase
   end
 
   def display_loan_status_label(value)
