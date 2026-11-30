@@ -389,20 +389,22 @@ class ReportsController < ApplicationController
     ids = loans.respond_to?(:pluck) ? loans.pluck(:id) : loans.map(&:id)
     return {} if ids.blank?
 
+    # Installments whose date has arrived count as collected (ShgLoanEmi.collected_for).
+    collected = ShgLoanEmi.collected_sql
     emi_totals = ShgLoanEmi.where(shg_loan_id: ids)
       .group(:shg_loan_id)
       .pluck(
         :shg_loan_id,
-        Arel.sql("SUM(paid_amount)"),
-        Arel.sql("COUNT(*) FILTER (WHERE paid_amount >= due_amount)"),
-        Arel.sql("COUNT(*) FILTER (WHERE paid_amount < due_amount)")
+        Arel.sql("SUM(#{collected})"),
+        Arel.sql("COUNT(*) FILTER (WHERE #{collected} >= due_amount)"),
+        Arel.sql("COUNT(*) FILTER (WHERE #{collected} < due_amount)")
       )
       .to_h { |loan_id, paid, paid_installments, pending_installments| [ loan_id, { emi_paid: paid.to_d, paid_installments: paid_installments.to_i, pending_installments: pending_installments.to_i } ] }
 
     ShgLoan.where(id: ids).pluck(:id, :source_total_payable, :total_payable, :source_paid, :source_remaining).to_h do |id, source_total, total, source_paid, source_remaining|
       total_payable = source_total.presence || total.to_d
-      paid_amount = source_paid.presence || emi_totals.dig(id, :emi_paid).to_d
-      pending_amount = source_remaining.presence || (total_payable.to_d - paid_amount.to_d)
+      paid_amount = emi_totals.dig(id, :emi_paid).to_d
+      pending_amount = [ total_payable.to_d - paid_amount, 0.to_d ].max
       [
         id,
         {

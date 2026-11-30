@@ -3,16 +3,19 @@ require "test_helper"
 class EmiStatusHelperTest < ActionView::TestCase
   include ApplicationHelper
 
-  test "an unpaid installment past its due date shows as Overdue, not Paid" do
+  test "an installment whose date has arrived shows as Paid with its full amount" do
     emi = ShgLoanEmi.new(due_date: Date.current - 5, due_amount: 1_035, paid_amount: 0)
 
-    assert_equal "Overdue", display_emi_status(emi)
-    assert_equal "overdue", display_emi_status_class(emi)
+    assert_equal "Paid", display_emi_status(emi)
+    assert_equal 1_035, emi.collected_amount
+    assert_equal 0, emi.pending_amount
   end
 
-  test "paid and upcoming installments" do
-    assert_equal "Paid", display_emi_status(ShgLoanEmi.new(due_date: Date.current - 5, due_amount: 1_035, paid_amount: 1_035))
-    assert_equal "Pending", display_emi_status(ShgLoanEmi.new(due_date: Date.current + 5, due_amount: 1_035, paid_amount: 0))
-    assert_equal "Overdue", display_emi_status(ShgLoanEmi.new(due_date: Date.current - 5, due_amount: 1_035, paid_amount: 500))
+  test "an installment still to come shows its recorded payment" do
+    emi = ShgLoanEmi.new(due_date: Date.current + 5, due_amount: 1_035, paid_amount: 200)
+
+    assert_equal "Pending", display_emi_status(emi)
+    assert_equal 200, emi.collected_amount
+    assert_equal 835, emi.pending_amount
   end
 end

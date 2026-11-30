@@ -554,6 +554,7 @@ class ShgLoansController < ApplicationController
 
       each_ordered_batch(loans) do |batch|
         emi_totals = emi_totals_by_loan_id(batch.map(&:id))
+        @loan_emi_totals = emi_totals
 
         batch.each do |loan|
           totals = emi_totals.fetch(loan.id, default_emi_totals)
@@ -631,9 +632,10 @@ class ShgLoansController < ApplicationController
     by_month = Hash.new { |hash, key| hash[key] = { due: 0.to_d } }
 
     emis.each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
+      due_date = loan.collection_due_date(installment_no) || saved_due_date
       principal = principal.to_d
       interest = interest.to_d
-      paid = paid.to_d
+      paid = ShgLoanEmi.collected_for(due_date, due, paid)
       # Payments clear the interest part of an installment first, as on the Loans page.
       interest_paid = [ paid, interest ].min
       principal_paid = [ [ paid - interest_paid, 0 ].max, principal ].min
@@ -645,7 +647,6 @@ class ShgLoansController < ApplicationController
       totals[:principal_paid] += principal_paid
       totals[:interest_paid] += interest_paid
 
-      due_date = loan.collection_due_date(installment_no) || saved_due_date
       next unless due_date
 
       by_month[due_date.beginning_of_month][:due] += due.to_d
@@ -753,7 +754,11 @@ class ShgLoansController < ApplicationController
     range = from_month..to_month.end_of_month
 
     stream_csv("collection-#{from_month.strftime('%Y-%m')}-to-#{to_month.strftime('%Y-%m')}.csv") do |stream|
-      stream << CSV.generate_line(COLLECTION_HEADERS + [ "#{label} Due", "#{label} Paid", "#{label} Remaining" ])
+      till = to_month.strftime("%b %Y")
+      stream << CSV.generate_line(COLLECTION_HEADERS + [
+        "#{label} Demand", "#{label} Collected", "#{label} Pending",
+        "Demand till #{till}", "Collected till #{till}", "Pending till #{till}"
+      ])
 
       each_ordered_batch(loans) do |batch|
         emis_by_loan = ShgLoanEmi.where(shg_loan_id: batch.map(&:id))
@@ -761,11 +766,13 @@ class ShgLoansController < ApplicationController
           .group_by(&:first)
 
         batch.each do |loan|
-          total_due = total_paid = range_due = range_paid = 0.to_d
+          total_due = total_paid = range_due = range_paid = due_till = paid_till = 0.to_d
           total_principal = total_interest = principal_paid = interest_paid = 0.to_d
           in_range = false
 
           emis_by_loan.fetch(loan.id, []).each do |_loan_id, installment_no, saved_due_date, principal, interest, due, paid|
+            due_date = loan.collection_due_date(installment_no) || saved_due_date
+            paid = ShgLoanEmi.collected_for(due_date, due, paid)
             total_due += due.to_d
             total_paid += paid.to_d
             total_principal += principal.to_d
@@ -774,8 +781,14 @@ class ShgLoansController < ApplicationController
             emi_interest_paid = [ paid.to_d, interest.to_d ].min
             interest_paid += emi_interest_paid
             principal_paid += [ [ paid.to_d - emi_interest_paid, 0 ].max, principal.to_d ].min
-            due_date = loan.collection_due_date(installment_no) || saved_due_date
-            next unless due_date && range.cover?(due_date)
+            next unless due_date
+
+            # Every installment that has fallen due by the end of the chosen months.
+            if due_date <= range.end
+              due_till += due.to_d
+              paid_till += paid.to_d
+            end
+            next unless range.cover?(due_date)
 
             in_range = true
             range_due += due.to_d
@@ -807,7 +820,10 @@ class ShgLoansController < ApplicationController
             record_status_label(loan),
             range_due,
             range_paid,
-            range_due - range_paid
+            range_due - range_paid,
+            due_till,
+            paid_till,
+            due_till - paid_till
           ])
         end
       end
@@ -815,13 +831,14 @@ class ShgLoansController < ApplicationController
   end
 
   def emi_totals_by_loan_id(loan_ids)
+    collected = ShgLoanEmi.collected_sql
     ShgLoanEmi.where(shg_loan_id: loan_ids)
       .group(:shg_loan_id)
       .pluck(
         :shg_loan_id,
-        Arel.sql("COALESCE(SUM(paid_amount), 0)"),
-        Arel.sql("COALESCE(SUM(LEAST(paid_amount, interest_amount)), 0)"),
-        Arel.sql("COALESCE(SUM(LEAST(GREATEST(paid_amount - LEAST(paid_amount, interest_amount), 0), principal_amount)), 0)")
+        Arel.sql("COALESCE(SUM(#{collected}), 0)"),
+        Arel.sql("COALESCE(SUM(LEAST(#{collected}, interest_amount)), 0)"),
+        Arel.sql("COALESCE(SUM(LEAST(GREATEST(#{collected} - LEAST(#{collected}, interest_amount), 0), principal_amount)), 0)")
       )
       .each_with_object({}) do |(loan_id, paid, interest, principal), totals|
         totals[loan_id] = {
@@ -863,20 +880,22 @@ class ShgLoansController < ApplicationController
     loan.source_total_payable.presence || loan.total_payable
   end
 
+  # Collected amounts follow the "installment date arrived = collected" rule
+  # (ShgLoanEmi.collected_for) for every loan, imported ones included.
   def loan_principal_collect(loan)
-    loan.source_principal_collect.presence || loan_emi_totals_for(loan)[:principal_collected] || loan.cumulative_principal_collected
+    loan_emi_totals_for(loan)[:principal_collected] || loan.collected_principal
   end
 
   def loan_interest_collect(loan)
-    loan.source_interest_collect.presence || loan_emi_totals_for(loan)[:interest_collected] || loan.cumulative_interest_collected
+    loan_emi_totals_for(loan)[:interest_collected] || loan.collected_interest
   end
 
   def loan_paid_amount(loan)
-    loan.source_paid.presence || loan_emi_totals_for(loan)[:paid_amount] || loan.total_paid
+    loan_emi_totals_for(loan)[:paid_amount] || loan.collected_total
   end
 
   def loan_remaining_amount(loan)
-    loan.source_remaining.presence || loan_total_payable(loan).to_d - loan_paid_amount(loan).to_d
+    [ loan_total_payable(loan).to_d - loan_paid_amount(loan).to_d, 0.to_d ].max
   end
 
   def loan_emi_totals_for(loan)

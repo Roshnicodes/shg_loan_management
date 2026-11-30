@@ -15,6 +15,30 @@ class ShgLoanEmi < ApplicationRecord
     due_amount.to_d - paid_amount.to_d
   end
 
+  # Programme rule: once an installment's date arrives it counts as collected.
+  # Only what is shown changes; paid_amount stays as recorded.
+  def self.collected_for(due_date, due_amount, paid_amount, as_of = Date.current)
+    return paid_amount.to_d unless due_date && due_date <= as_of
+
+    [ paid_amount.to_d, due_amount.to_d ].max
+  end
+
+  # The same rule for SQL sums over shg_loan_emis.
+  def self.collected_sql(as_of = Date.current)
+    sanitize_sql_array([
+      "CASE WHEN shg_loan_emis.due_date <= ? THEN GREATEST(shg_loan_emis.paid_amount, shg_loan_emis.due_amount) ELSE shg_loan_emis.paid_amount END",
+      as_of
+    ])
+  end
+
+  def collected_amount
+    self.class.collected_for(due_date, due_amount, paid_amount)
+  end
+
+  def pending_amount
+    [ due_amount.to_d - collected_amount, 0.to_d ].max
+  end
+
   def overdue?
     remaining_amount.positive? && due_date < Date.current
   end

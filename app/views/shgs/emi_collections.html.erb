@@ -47,10 +47,10 @@
               <td><%= emi.installment_no %></td>
               <td><%= formatted_import_date(emi.due_date) %></td>
               <td><%= number_to_currency(emi.due_amount, unit: "₹") %></td>
-              <td><%= number_to_currency(emi.paid_amount, unit: "₹") %></td>
-              <td><%= number_to_currency(emi.remaining_amount, unit: "₹") %></td>
+              <td><%= number_to_currency(emi.collected_amount, unit: "₹") %></td>
+              <td><%= number_to_currency(emi.pending_amount, unit: "₹") %></td>
               <td>
-                <% if can_create_records? && emi.remaining_amount.positive? %>
+                <% if can_create_records? && emi.pending_amount.positive? %>
                   <%= number_field_tag "emis[#{emi.id}][paid_amount]", nil, step: "0.01", min: 0, max: emi.remaining_amount, placeholder: emi.remaining_amount, class: "compact-number-input" %>
                 <% else %>
                   <span class="status paid">Paid</span>

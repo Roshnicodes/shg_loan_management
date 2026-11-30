@@ -168,6 +168,27 @@ class ShgLoan < ApplicationRecord
     total_payable.to_d - total_paid.to_d
   end
 
+  # Shown amounts under the "installment date arrived = collected" rule
+  # (see ShgLoanEmi.collected_for); payments recorded in the database are not changed.
+  def collected_total
+    shg_loan_emis.to_a.sum(&:collected_amount)
+  end
+
+  def collected_interest
+    shg_loan_emis.to_a.sum { |emi| [ emi.collected_amount, emi.interest_amount.to_d ].min }.round(2)
+  end
+
+  def collected_principal
+    shg_loan_emis.to_a.sum do |emi|
+      interest = [ emi.collected_amount, emi.interest_amount.to_d ].min
+      [ emi.collected_amount - interest, emi.principal_amount.to_d ].min
+    end.round(2)
+  end
+
+  def pending_total
+    [ total_payable.to_d - collected_total, 0.to_d ].max
+  end
+
   def closed?
     remaining_amount <= 0
   end

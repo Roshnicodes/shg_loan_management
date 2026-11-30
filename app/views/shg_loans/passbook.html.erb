@@ -98,7 +98,7 @@
             <td><%= number_to_currency(emi.principal_amount, unit: "₹") %></td>
             <td><%= number_to_currency(emi.interest_amount, unit: "₹") %></td>
             <td><%= number_to_currency(balance, unit: "₹") %></td>
-            <td><%= @loan.closed? && balance.zero? ? "Loan Closed" : display_emi_status(emi) %></td>
+            <td><%= @loan.pending_total.zero? && balance.zero? ? "Loan Closed" : display_emi_status(emi) %></td>
           </tr>
         <% end %>
       </tbody>

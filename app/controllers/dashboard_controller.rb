@@ -45,7 +45,7 @@ class DashboardController < ApplicationController
       "SHG Members" => loans.select(:shg_member_id).count,
       "SHG Loan Linkages" => loans.count,
       "Total Loan" => helpers.number_to_currency(loans.sum(:principal_amount), unit: "₹"),
-      "Collection" => helpers.number_to_currency(emis.sum(:paid_amount), unit: "₹")
+      "Collection" => helpers.number_to_currency(emis.sum(Arel.sql(ShgLoanEmi.collected_sql)), unit: "₹")
     )
   end
 
@@ -161,22 +161,19 @@ class DashboardController < ApplicationController
     financial_year_months.map { |month| sums[month].to_d }
   end
 
+  # Installments whose date has arrived count as collected (ShgLoanEmi.collected_for).
   def monthly_collections(loans)
-    imported = loans.where.not(source_paid: nil).group(month_expression).sum(:source_paid)
-    regular = ShgLoanEmi
+    collected = ShgLoanEmi
       .joins(:shg_loan)
-      .where(shg_loans: { id: loans.where(source_paid: nil).select(:id) })
+      .where(shg_loans: { id: loans.select(:id) })
       .group(Arel.sql("EXTRACT(MONTH FROM shg_loans.distribution_date)::int"))
-      .sum(:paid_amount)
+      .sum(Arel.sql(ShgLoanEmi.collected_sql))
 
-    financial_year_months.map { |month| imported[month].to_d + regular[month].to_d }
+    financial_year_months.map { |month| collected[month].to_d }
   end
 
   def total_collection(loans)
-    imported = loans.where.not(source_paid: nil).sum(:source_paid)
-    regular = ShgLoanEmi.where(shg_loan_id: loans.where(source_paid: nil).select(:id)).sum(:paid_amount)
-
-    imported + regular
+    ShgLoanEmi.where(shg_loan_id: loans.select(:id)).sum(Arel.sql(ShgLoanEmi.collected_sql))
   end
 
   def dashboard_status_counts(loans)

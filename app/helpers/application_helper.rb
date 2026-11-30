@@ -230,12 +230,9 @@ module ApplicationHelper
     end
   end
 
-  # Unpaid installments past their due date show as Overdue, never as Paid.
+  # An installment whose date has arrived counts as collected (programme rule).
   def display_emi_status(emi)
-    return "Paid" unless emi.remaining_amount.positive?
-    return "Overdue" if emi.overdue?
-
-    "Pending"
+    emi.pending_amount.positive? ? "Pending" : "Paid"
   end
 
   def display_emi_status_class(emi)

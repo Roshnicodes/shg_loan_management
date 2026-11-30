@@ -299,10 +299,10 @@ class ShgsController < ApplicationController
     @group_emi_records = group_emi_scope
     @group_emi_summary = {
       loans: @shg.shg_loans.where(active: true).count,
-      pending_emis: @group_emi_records.count { |emi| emi.remaining_amount.positive? },
+      pending_emis: @group_emi_records.count { |emi| emi.pending_amount.positive? },
       due_amount: @group_emi_records.sum(&:due_amount),
-      paid_amount: @group_emi_records.sum(&:paid_amount),
-      remaining_amount: @group_emi_records.sum(&:remaining_amount)
+      paid_amount: @group_emi_records.sum(&:collected_amount),
+      remaining_amount: @group_emi_records.sum(&:pending_amount)
     }
   end
 

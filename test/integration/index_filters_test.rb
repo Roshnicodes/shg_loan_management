@@ -145,6 +145,8 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
   end
 
   test "emi schedule excel has one line per loan with totals and month columns" do
+    # Before any installment date, so only the recorded payment counts as collected.
+    travel_to Time.zone.local(2026, 9, 1)
     @other_shg.update_columns(linkage_date: Date.new(2026, 8, 25))
     member = ShgMember.create!(
       shg: @other_shg, occupation: Occupation.create!(name: "Excel Occupation"), activity: Activity.create!(name: "Excel Activity"),
@@ -192,6 +194,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
   end
 
   test "collection excel has one line per loan with the chosen months in the last 3 columns" do
+    travel_to Time.zone.local(2026, 9, 1)
     @other_shg.update_columns(linkage_date: Date.new(2026, 8, 25))
     member = ShgMember.create!(
       shg: @other_shg, occupation: Occupation.create!(name: "Collection Occupation"), activity: Activity.create!(name: "Collection Activity"),
@@ -212,12 +215,13 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     get collection_export_shg_loans_path(collection_from: "2026-10", collection_to: "2026-11")
     assert_response :success
     rows = CSV.parse(response.body, headers: true)
-    assert_equal [ "Oct 2026 - Nov 2026 Due", "Oct 2026 - Nov 2026 Paid", "Oct 2026 - Nov 2026 Remaining" ], rows.headers.last(3)
+    assert_equal [ "Oct 2026 - Nov 2026 Demand", "Oct 2026 - Nov 2026 Collected", "Oct 2026 - Nov 2026 Pending",
+      "Demand till Nov 2026", "Collected till Nov 2026", "Pending till Nov 2026" ], rows.headers.last(6)
 
     row = rows.find { |r| r["Member"] == "Collection Member" }
     assert_equal "1469", row["Loan Serial No"]
     # EMIs: Oct 1040, Nov 1030, Dec 1020, Jan 1010 (reducing balance, 1%).
-    assert_equal [ 2_070, 600, 1_470 ], rows.headers.last(3).map { |h| row[h].to_d }
+    assert_equal [ 2_070, 600, 1_470, 2_070, 600, 1_470 ], rows.headers.last(6).map { |h| row[h].to_d }
     assert_equal 4_100, row["Total Payable"].to_d
     assert_equal 600, row["Total Collected"].to_d
     assert_equal 3_500, row["Total Remaining"].to_d
@@ -230,8 +234,46 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_equal [ "Principal", "Interest", "Total Payable", "Interest Collected", "Principal Collected", "Total Collected", "Total Remaining" ],
       rows.headers[13, 7]
 
+    # Jan 2027 (last installment): everything due by then is counted in the "till" columns.
+    get collection_export_shg_loans_path(collection_from: "2027-01", collection_to: "2027-01")
+    jan = CSV.parse(response.body, headers: true)
+    jan_row = jan.find { |r| r["Member"] == "Collection Member" }
+    assert_equal [ 1_010, 0, 1_010, 4_100, 600, 3_500 ], jan.headers.last(6).map { |h| jan_row[h].to_d }
+
+    # Loans with no installment in the chosen months are left out, as before.
     get collection_export_shg_loans_path(collection_from: "2027-03", collection_to: "2027-04")
     assert_nil CSV.parse(response.body, headers: true).find { |r| r["Member"] == "Collection Member" }
+  end
+
+  test "installments whose date has arrived count as collected everywhere" do
+    @other_shg.update_columns(linkage_date: Date.new(2026, 8, 5))
+    member = ShgMember.create!(
+      shg: @other_shg, occupation: Occupation.create!(name: "Rule Occupation"), activity: Activity.create!(name: "Rule Activity"),
+      name: "Rule Member", spouse_father_name: "Rule Guardian", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543285", monthly_income: 10_000, aadhaar_no: "123456789085"
+    )
+    loan = ShgLoan.create!(
+      shg: @other_shg, shg_member: member, activity: member.activity,
+      loan_status: LoanStatus.create!(name: "Rule Active", code: "RUA"), created_by: @admin,
+      distribution_date: Date.new(2026, 8, 5), geography_type: "Rural", loan_term_type: "Monthly",
+      loan_term: 3, principal_amount: 3_000, interest_percent: 1.0
+    )
+    # Installments on 5 Sep, 5 Oct, 5 Nov 2026: 1030, 1020, 1010. Nothing recorded as paid.
+    travel_to Time.zone.local(2026, 10, 20)
+    login_as(@admin)
+
+    assert_equal 2_050, loan.reload.collected_total
+    assert_equal 1_010, loan.pending_total
+
+    get shg_loan_path(loan)
+    assert_select "dd", text: "₹2,050.00"
+
+    get collection_export_shg_loans_path(collection_from: "2026-10", collection_to: "2026-10")
+    row = CSV.parse(response.body, headers: true).find { |r| r["Member"] == "Rule Member" }
+    assert_equal [ 1_020, 1_020, 0, 2_050, 2_050, 0 ], row.to_h.values.last(6).map(&:to_d)
+    assert_equal 1_010, row["Total Remaining"].to_d
+
+    assert_equal 0, loan.shg_loan_emis.sum(:paid_amount), "recorded payments are not changed"
   end
 
   test "loans page has the collection excel month form" do
