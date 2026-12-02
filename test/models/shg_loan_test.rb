@@ -77,7 +77,7 @@ class ShgLoanTest < ActiveSupport::TestCase
     assert_equal Date.new(2026, 11, 20), loan.shg_loan_emis.order(:installment_no).first.due_date
   end
 
-  test "SHG linkage date cannot be in the future or before 1 August 2026" do
+  test "SHG linkage date cannot be in the future; only new SHGs must start from 1 August 2026" do
     shg = shgs(:one)
     attach_required_shg_files(shg)
 
@@ -85,9 +85,25 @@ class ShgLoanTest < ActiveSupport::TestCase
     assert_not shg.valid?
     assert_includes shg.errors[:linkage_date], "cannot be in the future"
 
-    shg.linkage_date = Date.new(2026, 7, 31)
-    assert_not shg.valid?
-    assert_includes shg.errors[:linkage_date], "cannot be before 01/08/2026"
+    # An existing SHG's older date can be corrected.
+    shg.linkage_date = Date.new(2026, 4, 24)
+    assert shg.valid?, shg.errors.full_messages.to_sentence
+
+    new_shg = Shg.new(shg.attributes.except("id", "name", "shg_code").merge("name" => "Brand New SHG", "linkage_date" => Date.new(2026, 7, 31)))
+    new_shg.valid?
+    assert_includes new_shg.errors[:linkage_date], "cannot be before 01/08/2026"
+  end
+
+  test "correcting an old SHG's linkage date moves all its loans" do
+    shg = shgs(:one)
+    shg.update_columns(active: true, approval_status: "pending_dc", linkage_date: Date.new(2026, 3, 24))
+    loan = persisted_schedule_loan(shg)
+    attach_required_shg_files(shg)
+
+    shg.update!(linkage_date: Date.new(2026, 4, 24))
+
+    assert_equal Date.new(2026, 4, 24), loan.reload.distribution_date
+    assert_equal Date.new(2026, 6, 24), loan.shg_loan_emis.order(:installment_no).first.due_date
   end
 
   test "uses selected member shg as source of truth" do

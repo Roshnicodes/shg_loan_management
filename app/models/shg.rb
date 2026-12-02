@@ -228,12 +228,15 @@ class Shg < ApplicationRecord
     shg_loans.find_each(&:ensure_emi_schedule!)
   end
 
-  # Linkage dates run from 1 Aug 2026 up to today; no future dates.
+  # No future linkage dates. New SHGs start from 1 Aug 2026; existing SHGs can
+  # still have an older date corrected.
   def linkage_date_within_allowed_range
     return if linkage_date.blank?
 
     errors.add(:linkage_date, "cannot be in the future") if linkage_date > Date.current
-    errors.add(:linkage_date, "cannot be before #{ShgLoan::MIN_DISBURSEMENT_DATE.strftime('%d/%m/%Y')}") if linkage_date < ShgLoan::MIN_DISBURSEMENT_DATE
+    if new_record? && linkage_date < ShgLoan::MIN_DISBURSEMENT_DATE
+      errors.add(:linkage_date, "cannot be before #{ShgLoan::MIN_DISBURSEMENT_DATE.strftime('%d/%m/%Y')}")
+    end
   end
 
   def build_shg_code
