@@ -31,6 +31,7 @@ class Shg < ApplicationRecord
   validates :shg_code, uniqueness: true
   validates :approval_status, inclusion: { in: APPROVAL_STATUSES }
   validate :meeting_files_present
+  validate :linkage_date_within_allowed_range, if: :will_save_change_to_linkage_date?
   validate :meeting_register_file_type
   validate :meeting_photo_file_type
   validate :meeting_register_file_size
@@ -220,8 +221,19 @@ class Shg < ApplicationRecord
     submit_for_approval_if_ready!
   end
 
+  # Loans take their disbursement date from the linkage date, and their
+  # collection dates follow it too.
   def refresh_loan_emi_schedules
+    shg_loans.where.not(distribution_date: linkage_date).update_all(distribution_date: linkage_date, updated_at: Time.current)
     shg_loans.find_each(&:ensure_emi_schedule!)
+  end
+
+  # Linkage dates run from 1 Aug 2026 up to today; no future dates.
+  def linkage_date_within_allowed_range
+    return if linkage_date.blank?
+
+    errors.add(:linkage_date, "cannot be in the future") if linkage_date > Date.current
+    errors.add(:linkage_date, "cannot be before #{ShgLoan::MIN_DISBURSEMENT_DATE.strftime('%d/%m/%Y')}") if linkage_date < ShgLoan::MIN_DISBURSEMENT_DATE
   end
 
   def build_shg_code

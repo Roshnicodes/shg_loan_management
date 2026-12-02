@@ -131,7 +131,58 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_includes response.body.lines.first, "Loan No,Work/Activity,Mobile"
   end
 
-  test "loan form does not allow a disbursement date before 1 August 2026" do
+  test "member and loan edits cannot change the SHG, member or disbursement date" do
+    dc = User.create!(
+      name: "Lock DC", email: "lock-dc@example.com", login_id: "255", mobile: "9876543255",
+      user_type: UserType.create!(name: "Lock DC Type", code: "DIST_COORDINATOR", level: "district"),
+      state: @state, district: @district, password: "secret123", active: true
+    )
+    @shg.update_columns(linkage_date: Date.new(2026, 9, 10), approval_status: "pending_dc")
+    member = ShgMember.create!(
+      shg: @shg, occupation: Occupation.create!(name: "Lock Occupation"), activity: Activity.create!(name: "Lock Activity"),
+      name: "Lock Member", spouse_father_name: "Lock Guardian", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543286", monthly_income: 10_000, aadhaar_no: "123456789086"
+    )
+    other_member = ShgMember.create!(
+      shg: @other_shg, occupation: member.occupation, activity: member.activity,
+      name: "Other Lock Member", spouse_father_name: "Other Guardian", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543287", monthly_income: 10_000, aadhaar_no: "123456789087"
+    )
+    loan = ShgLoan.create!(
+      shg: @shg, shg_member: member, activity: member.activity, product: Product.create!(name: "Lock Product", code: "LKP"),
+      loan_status: LoanStatus.create!(name: "Lock Active", code: "LKA"), created_by: dc,
+      distribution_date: Date.new(2026, 9, 10), geography_type: "Rural", loan_term_type: "Monthly",
+      loan_term: 3, principal_amount: 3_000, interest_percent: 1.0
+    )
+    login_as(dc)
+
+    get edit_shg_member_path(member)
+    assert_response :success
+    assert_select "select[name='shg_member[shg_id]']", false
+    assert_select "input[readonly][value='#{@shg.display_name}']"
+
+    patch shg_member_path(member), params: { shg_member: { shg_id: @other_shg.id, name: "Lock Member Renamed" } }
+    assert_equal @shg.id, member.reload.shg_id
+    assert_equal "Lock Member Renamed", member.name
+
+    get edit_shg_loan_path(loan)
+    assert_response :success
+    assert_select "select[name='shg_loan[shg_id]'][disabled]"
+    assert_select "select[name='shg_loan[shg_member_id]'][disabled]"
+    assert_select "input[name='shg_loan[distribution_date]'][readonly]"
+
+    activity_before = loan.activity_id
+    patch shg_loan_path(loan), params: { shg_loan: {
+      shg_id: @other_shg.id, shg_member_id: other_member.id, distribution_date: "2026-10-01",
+      product_id: loan.product_id, geography_type: "Rural", loan_term_type: "Monthly", loan_term: 4,
+      principal_amount: 4_000, interest_percent: 1.0
+    } }
+    loan.reload
+    assert_equal [ @shg.id, member.id, Date.new(2026, 9, 10), 4 ], [ loan.shg_id, loan.shg_member_id, loan.distribution_date, loan.loan_term ]
+    assert_equal activity_before, loan.activity_id
+  end
+
+  test "loan form shows the disbursement date from the SHG, read only" do
     dc = User.create!(
       name: "Filter DC", email: "filter-dc@example.com", login_id: "254", mobile: "9876543254",
       user_type: UserType.create!(name: "Filter DC Type", code: "DIST_COORDINATOR", level: "district"),
@@ -141,7 +192,7 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
 
     get new_shg_loan_path
     assert_response :success
-    assert_select "input[name='shg_loan[distribution_date]'][min='2026-08-01']"
+    assert_select "input[name='shg_loan[distribution_date]'][readonly]"
   end
 
   test "emi schedule excel has one line per loan with totals and month columns" do

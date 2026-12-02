@@ -15,6 +15,7 @@ class ShgLoan < ApplicationRecord
   GEOGRAPHY_TYPES = [ "Rural", "Urban" ].freeze
 
   before_validation :sync_shg_from_member
+  before_validation :sync_distribution_date_from_shg
   before_validation :set_defaults
   before_save :calculate_totals
   after_commit :rebuild_emi_schedule, on: %i[create update], unless: :manual_total_loan?
@@ -28,8 +29,9 @@ class ShgLoan < ApplicationRecord
   validates :principal_amount, numericality: { greater_than: 0 }
   validates :interest_percent, numericality: { greater_than_or_equal_to: 0, allow_blank: true }
   # Only checked when the date is entered or changed, so older loans (e.g. the
-  # 2024 import) can still be edited without touching their date.
-  validate :distribution_date_not_before_minimum, if: :will_save_change_to_distribution_date?
+  # 2024 import) can still be edited without touching their date. When the date
+  # comes from the SHG linkage date, that date is checked on the SHG instead.
+  validate :distribution_date_not_before_minimum, if: -> { will_save_change_to_distribution_date? && shg&.linkage_date.blank? }
 
   def emi_interval_months
     case loan_term_type
@@ -301,6 +303,11 @@ class ShgLoan < ApplicationRecord
 
   def submit_shg_for_approval
     shg.submit_for_approval_if_ready!(created_by) if shg&.draft?
+  end
+
+  # The disbursement date is the SHG linkage date (Shg keeps them in step).
+  def sync_distribution_date_from_shg
+    self.distribution_date = shg.linkage_date if shg&.linkage_date.present?
   end
 
   def distribution_date_not_before_minimum

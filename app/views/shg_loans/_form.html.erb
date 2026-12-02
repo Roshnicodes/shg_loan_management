@@ -29,14 +29,16 @@
 end %>
 
 <% paid_amount = @loan.persisted? ? @loan.total_paid : 0 %>
+<%# Block, village, SHG and member are chosen when the loan is added and cannot be changed. %>
+<% locked = @loan.persisted? %>
 <% return_params = request.query_parameters.slice(*ShgLoansController::LOAN_INDEX_PARAMS.map(&:to_s)) %>
 <% form_url = @loan.persisted? ? shg_loan_path(@loan, return_params) : shg_loans_path(return_params) %>
 
 <%= form_with model: @loan, url: form_url, class: "form-grid", data: { controller: "loan-member-details", loan_member_details_paid_value: paid_amount.to_f, loan_member_details_loan_id_value: @loan.id.to_i, loan_member_details_new_loan_value: !@loan.persisted?, dependent_dropdown_fallback: true } do |form| %>
-  <label><span>Block</span><%= select_tag "shg_loan[block_id]", options_for_select(block_filter_options(blocks), selected_block_id), prompt: "Select block", required: true, data: { loan_member_details_target: "block", action: "loan-member-details#blockChanged" } %></label>
-  <label><span>Village</span><%= select_tag "shg_loan[village_id]", options_for_select(village_filter_options(villages), selected_village_id), prompt: "Select village", required: true, data: { loan_member_details_target: "village", action: "loan-member-details#villageChanged" } %></label>
-  <label><span>SHG / Group Name</span><%= form.select :shg_id, options_for_select(shg_filter_options(shgs), @loan.shg_id), { prompt: "Select SHG" }, required: true, data: { loan_member_details_target: "shg", action: "loan-member-details#shgChanged" } %></label>
-  <label><span>SHG Member Name</span><%= form.select :shg_member_id, options_for_select(member_options, @loan.shg_member_id), { prompt: "Select member" }, required: true, data: { loan_member_details_target: "member", action: "loan-member-details#memberChanged" } %></label>
+  <label><span>Block</span><%= select_tag "shg_loan[block_id]", options_for_select(block_filter_options(blocks), selected_block_id), prompt: "Select block", required: !locked, disabled: locked, data: { loan_member_details_target: "block", action: "loan-member-details#blockChanged" } %></label>
+  <label><span>Village</span><%= select_tag "shg_loan[village_id]", options_for_select(village_filter_options(villages), selected_village_id), prompt: "Select village", required: !locked, disabled: locked, data: { loan_member_details_target: "village", action: "loan-member-details#villageChanged" } %></label>
+  <label><span>SHG / Group Name</span><%= form.select :shg_id, options_for_select(shg_filter_options(shgs), @loan.shg_id), { prompt: "Select SHG" }, required: !locked, disabled: locked, data: { loan_member_details_target: "shg", action: "loan-member-details#shgChanged" } %></label>
+  <label><span>SHG Member Name</span><%= form.select :shg_member_id, options_for_select(member_options, @loan.shg_member_id), { prompt: "Select member" }, required: !locked, disabled: locked, data: { loan_member_details_target: "member", action: "loan-member-details#memberChanged" } %></label>
   <div class="form-help full member-summary">
     <label><span>Group Name</span><input type="text" readonly data-loan-member-details-target="group"></label>
     <label><span>Gender</span><input type="text" readonly data-loan-member-details-target="gender"></label>
@@ -51,8 +53,8 @@ end %>
     <label><span>Product Code</span><%= form.select :product_id, options_for_select(Product.order(:name).map { |product| [ product_code_label(product), product.id ] }, @loan.product_id), { prompt: "Select product" }, required: true %></label>
   <% end %>
   <label><span>Type of Geography</span><%= form.select :geography_type, ShgLoan::GEOGRAPHY_TYPES, { prompt: "Rural / Urban" }, required: true %></label>
-  <label><span>Disbursement Date</span><%= form.date_field :distribution_date, required: true, min: [ @loan.distribution_date_was, ShgLoan::MIN_DISBURSEMENT_DATE ].compact.min.iso8601, data: { loan_member_details_target: "distributionDate", action: "loan-member-details#calculate" } %></label>
-  <p class="form-help full">Collection dates are set automatically from the linkage date: 1st–15th starts next month; 16th–31st starts in the second following month.</p>
+  <label><span>Disbursement Date</span><%= form.date_field :distribution_date, readonly: true, value: (@loan.shg&.linkage_date || @loan.distribution_date)&.iso8601, data: { loan_member_details_target: "distributionDate", action: "loan-member-details#calculate" } %></label>
+  <p class="form-help full">Disbursement date is the SHG linkage date and changes with it. Collection dates are set automatically from the linkage date: 1st–15th starts next month; 16th–31st starts in the second following month.</p>
   <label><span>Loan Term Type</span><%= form.select :loan_term_type, ShgLoan::TERM_TYPES, { prompt: "Select term type" }, required: true, data: { loan_member_details_target: "termType", action: "loan-member-details#calculate" } %></label>
   <label>
     <span>Loan Term</span>

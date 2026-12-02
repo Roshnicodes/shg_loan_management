@@ -63,7 +63,8 @@ class ShgMembersController < ApplicationController
   def edit; end
 
   def update
-    @member.assign_attributes(member_params)
+    # The member's SHG (and so block/village) is chosen once when adding.
+    @member.assign_attributes(member_params.except(:shg_id))
     apply_default_occupation(@member)
     unless member_location_selection_available?(@member)
       @member.errors.add(:shg, "is not available for your login")

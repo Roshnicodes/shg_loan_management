@@ -44,28 +44,50 @@ class ShgLoanTest < ActiveSupport::TestCase
     assert_equal Date.new(2026, 10, 1), first_emi.paid_on
   end
 
-  test "disbursement date cannot be before 1 August 2026" do
+  test "disbursement date always comes from the SHG linkage date" do
     shg = shgs(:one)
-    shg.update_columns(active: true, approval_status: "pending_dc")
+    shg.update_columns(active: true, approval_status: "pending_dc", linkage_date: Date.new(2026, 9, 10))
     loan = persisted_schedule_loan(shg)
+    assert_equal Date.new(2026, 9, 10), loan.distribution_date
 
-    loan.distribution_date = Date.new(2026, 7, 31)
-    assert_not loan.valid?
-    assert_includes loan.errors[:distribution_date], "cannot be before 01/08/2026"
-
-    loan.distribution_date = ShgLoan::MIN_DISBURSEMENT_DATE
-    assert loan.valid?
+    loan.distribution_date = Date.new(2026, 10, 1)
+    loan.save!
+    assert_equal Date.new(2026, 9, 10), loan.reload.distribution_date
   end
 
-  test "older loans can still be edited without touching their date" do
+  test "older loans can still be edited" do
     shg = shgs(:one)
-    shg.update_columns(active: true, approval_status: "pending_dc")
+    shg.update_columns(active: true, approval_status: "pending_dc", linkage_date: Date.new(2024, 5, 10))
     loan = persisted_schedule_loan(shg)
-    loan.update_columns(distribution_date: Date.new(2024, 5, 10))
 
     loan.reload.principal_amount = 11_000
     assert loan.save, loan.errors.full_messages.to_sentence
     assert_equal Date.new(2024, 5, 10), loan.reload.distribution_date
+  end
+
+  test "changing the SHG linkage date moves its loans' disbursement date" do
+    shg = shgs(:one)
+    shg.update_columns(active: true, approval_status: "pending_dc", linkage_date: Date.new(2026, 9, 10))
+    loan = persisted_schedule_loan(shg)
+    attach_required_shg_files(shg)
+
+    shg.update!(linkage_date: Date.new(2026, 9, 20))
+
+    assert_equal Date.new(2026, 9, 20), loan.reload.distribution_date
+    assert_equal Date.new(2026, 11, 20), loan.shg_loan_emis.order(:installment_no).first.due_date
+  end
+
+  test "SHG linkage date cannot be in the future or before 1 August 2026" do
+    shg = shgs(:one)
+    attach_required_shg_files(shg)
+
+    shg.linkage_date = Date.current + 1
+    assert_not shg.valid?
+    assert_includes shg.errors[:linkage_date], "cannot be in the future"
+
+    shg.linkage_date = Date.new(2026, 7, 31)
+    assert_not shg.valid?
+    assert_includes shg.errors[:linkage_date], "cannot be before 01/08/2026"
   end
 
   test "uses selected member shg as source of truth" do

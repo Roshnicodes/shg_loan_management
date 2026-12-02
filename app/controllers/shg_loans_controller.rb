@@ -138,7 +138,8 @@ class ShgLoansController < ApplicationController
   def edit; end
 
   def update
-    @loan.assign_attributes(loan_params)
+    # SHG and member are fixed after the loan is added; the disbursement date comes from the SHG.
+    @loan.assign_attributes(loan_params.except(:shg_id, :shg_member_id, :distribution_date))
     @loan.loan_status ||= LoanStatus.default_active
     unless loan_selection_available?(@loan)
       @loan.errors.add(:shg, "and member are not available for your login")
@@ -1908,7 +1909,8 @@ class ShgLoansController < ApplicationController
     permitted = params.require(:shg_loan)
       .except(:block_id, :village_id)
       .permit(:shg_id, :shg_member_id, :product_id, :geography_type, :distribution_date, :loan_term_type, :loan_term, :principal_amount, :interest_percent)
-    permitted[:activity_id] = visible_shg_members.find_by(id: permitted[:shg_member_id])&.activity_id || default_import_activity.id
+    member_id = permitted[:shg_member_id].presence || @loan&.shg_member_id
+    permitted[:activity_id] = visible_shg_members.find_by(id: member_id)&.activity_id || default_import_activity.id
     permitted
   end
 end

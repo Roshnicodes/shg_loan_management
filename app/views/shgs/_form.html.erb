@@ -27,7 +27,7 @@
   <label><span>Village</span><%= form.select :village_id, options_for_select(village_options, @shg.village_id), { prompt: "Select village" }, required: true, data: { location_select_target: "village", action: "location-select#villageChanged" } %></label>
   <label><span>SHG Name</span><%= form.text_field :name, required: true %></label>
   <label><span>Office Location</span><%= form.text_field :office_location, placeholder: "Office location" %></label>
-  <label><span>Linkage Date</span><%= form.date_field :linkage_date, required: true %></label>
+  <label><span>Linkage Date</span><%= form.date_field :linkage_date, required: true, min: [ @shg.linkage_date_was, ShgLoan::MIN_DISBURSEMENT_DATE ].compact.min.iso8601, max: Date.current.iso8601 %></label>
   <label class="full"><span>Borrower Short Address</span><%= form.text_area :borrower_short_address, rows: 3, placeholder: "Short borrower address" %></label>
   <label><span>Meeting Register</span><%= form.file_field :meeting_register, accept: ".pdf,image/png,image/jpeg,image/webp", required: !@shg.meeting_register.attached? %></label>
   <label><span>Meeting Photo</span><%= form.file_field :meeting_photo, accept: ".pdf,image/png,image/jpeg,image/webp", required: !@shg.meeting_photo.attached? %></label>
