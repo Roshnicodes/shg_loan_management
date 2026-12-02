@@ -36,6 +36,17 @@ class ShgMember < ApplicationRecord
 
   def work_activity_name = work_activity.presence || activity&.name
 
+  # Disabling members also disables their loans and visits. Activating does not
+  # bring those back, so records disabled on purpose stay disabled.
+  def self.disable_with_related!(member_ids)
+    timestamp = Time.current
+    transaction do
+      where(id: member_ids, active: true).update_all(active: false, updated_at: timestamp)
+      ShgLoan.where(shg_member_id: member_ids, active: true).update_all(active: false, updated_at: timestamp)
+      VisitRecord.where(shg_member_id: member_ids, active: true).update_all(active: false, updated_at: timestamp)
+    end
+  end
+
   def assign_next_loan_no!
     return loan_no if loan_no.present?
 

@@ -103,10 +103,7 @@ class ShgMembersController < ApplicationController
       return redirect_to results_redirect_path(:shg_members_path, MEMBER_INDEX_PARAMS), alert: "Assistant Admin approved SHG member cannot be activated or disabled."
     end
 
-    ActiveRecord::Base.transaction do
-      @member.update_columns(active: false, updated_at: Time.current)
-      disable_member_loans([ @member.id ])
-    end
+    ShgMember.disable_with_related!([ @member.id ])
     redirect_to results_redirect_path(:shg_members_path, MEMBER_INDEX_PARAMS), notice: "SHG member disabled successfully."
   end
 
@@ -124,8 +121,8 @@ class ShgMembersController < ApplicationController
     disabled = 0
 
     ActiveRecord::Base.transaction do
-      disabled = unlocked_members.where(active: true).update_all(active: false, updated_at: Time.current)
-      disable_member_loans(unlocked_members.select(:id))
+      disabled = unlocked_members.where(active: true).count
+      ShgMember.disable_with_related!(unlocked_members.select(:id))
     end
 
     result = { disabled: disabled, skipped: member_ids.size - unlocked_members.count }
@@ -339,10 +336,6 @@ class ShgMembersController < ApplicationController
       member.activity = nil
       member.work_activity = nil
     end
-  end
-
-  def disable_member_loans(member_ids)
-    ShgLoan.where(shg_member_id: member_ids, active: true).update_all(active: false, updated_at: Time.current)
   end
 
   def set_member

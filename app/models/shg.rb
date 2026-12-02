@@ -55,6 +55,17 @@ class Shg < ApplicationRecord
     "Ready - save the SHG to send for approval"
   end
 
+  # Disabling SHGs also disables their members, loans and visits.
+  def self.disable_with_related!(shg_ids)
+    timestamp = Time.current
+    transaction do
+      where(id: shg_ids, active: true).update_all(active: false, updated_at: timestamp)
+      ShgMember.disable_with_related!(ShgMember.where(shg_id: shg_ids).select(:id))
+      ShgLoan.where(shg_id: shg_ids, active: true).update_all(active: false, updated_at: timestamp)
+      VisitRecord.where(shg_id: shg_ids, active: true).update_all(active: false, updated_at: timestamp)
+    end
+  end
+
   def ready_for_approval?
     active_shg_members.exists? && active_member_loans.exists?
   end

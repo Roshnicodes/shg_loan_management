@@ -81,8 +81,8 @@ class ShgsController < ApplicationController
       return redirect_to results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), alert: "Assistant Admin approved SHG cannot be activated or disabled."
     end
 
-    @shg.update_columns(active: false, updated_at: Time.current)
-    redirect_to results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), notice: "SHG disabled successfully."
+    Shg.disable_with_related!([ @shg.id ])
+    redirect_to results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), notice: "SHG disabled successfully, along with its members, loans and visits."
   end
 
   def bulk_activate
@@ -92,6 +92,8 @@ class ShgsController < ApplicationController
 
   def bulk_disable
     result = disable_records(visible_shgs, params[:ids])
+    # Approved SHGs are skipped above; the rest take their members, loans and visits along.
+    Shg.disable_with_related!(visible_shgs.where(id: Array(params[:ids]).compact_blank, active: false).where.not(approval_status: "approved").select(:id))
     redirect_to results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), notice: "SHGs disabled: #{result[:disabled]}, skipped: #{result[:skipped]}."
   end
 
