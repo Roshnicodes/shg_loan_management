@@ -45,6 +45,17 @@ class Shg < ApplicationRecord
   def pending_assistant? = approval_status == "pending_assistant"
   def approved? = approval_status == "approved"
   def approval_label = approval_status.to_s.titleize
+  def approval_month_date = linkage_date
+
+  # A DC approves a month's data only after that month has closed
+  # (the record's month is before the current month).
+  def dc_approval_month_closed?(as_of = Date.current)
+    approval_month_date.blank? || approval_month_date < as_of.beginning_of_month
+  end
+
+  def dc_approval_opens_on
+    approval_month_date&.next_month&.beginning_of_month
+  end
 
   # Why a draft has not gone for approval yet, shown under its status.
   def draft_reason

@@ -121,7 +121,11 @@
                   <span class="muted-cell">Disabled</span>
                 <% end %>
                 <% if can_approve_shg?(shg) %>
-                  <%= button_to "Approve", approve_shg_path(shg, index_params), method: :patch, class: "success-link" %>
+                  <% if current_user&.district_coordinator? && !shg.dc_approval_month_closed? %>
+                    <span class="muted-cell">Approve from <%= shg.dc_approval_opens_on.strftime("%d/%m/%Y") %></span>
+                  <% else %>
+                    <%= button_to "Approve", approve_shg_path(shg, index_params), method: :patch, class: "success-link" %>
+                  <% end %>
                   <%= button_to "Return", return_for_correction_shg_path(shg, index_params), method: :patch, class: "warning-link" %>
                   <%= button_to "Reject", reject_shg_path(shg, index_params), method: :patch, class: "danger-link" %>
                 <% end %>

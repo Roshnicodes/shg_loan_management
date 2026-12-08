@@ -21,6 +21,35 @@ class VisitRecordsController < ApplicationController
     @visit_records = paginate_relation(filtered_visit_records.order(visit_date: :desc, created_at: :desc))
   end
 
+  # Month-wise number of visits made by each CRP and District Coordinator,
+  # following the page filters. Every visit counts (not one per member).
+  def report_export
+    visits = filtered_visit_records(include_attachments: false, one_per_member: false).except(:includes, :preload, :order)
+    counts = visits.group(:created_by_id, Arel.sql("DATE_TRUNC('month', visit_records.visit_date)::date")).count("DISTINCT visit_records.id")
+    months = counts.keys.map(&:last).compact.uniq.sort
+    months = (months.first..months.last).select { |date| date.day == 1 } if months.any?
+    users = User.includes(:user_type).where(id: counts.keys.map(&:first).compact.uniq).index_by(&:id)
+
+    rows = users.values.map do |user|
+      role = if user.crp? then "CRP" elsif user.district_coordinator? then "DC" else user.user_type&.name.to_s end
+      per_month = months.map { |month| counts[[ user.id, month ]].to_i }
+      [ role, user, per_month ]
+    end
+    role_order = { "CRP" => 0, "DC" => 1 }
+    rows.sort_by! { |role, user, _| [ role_order.fetch(role, 2), role, user.name.to_s.downcase ] }
+
+    stream_csv("visit-report-#{Date.current}.csv") do |stream|
+      stream << CSV.generate_line([ "Role", "Name", "Login ID", "Districts" ] + months.map { |month| month.strftime("%b %Y") } + [ "Total Visits" ])
+      rows.group_by(&:first).each do |role, role_rows|
+        role_rows.each do |_, user, per_month|
+          stream << CSV.generate_line([ role, user.name, user.login_id, user.office_district_names.join(", ") ] + per_month + [ per_month.sum ])
+        end
+        totals = months.each_index.map { |index| role_rows.sum { |row| row.last[index] } }
+        stream << CSV.generate_line([ role, "Total #{role}", nil, nil ] + totals + [ totals.sum ])
+      end
+    end
+  end
+
   def export
     stream_visits_csv(filtered_visit_records(include_attachments: false).includes(shg_member: :activity).order(visit_date: :desc, created_at: :desc))
   end
@@ -78,6 +107,9 @@ class VisitRecordsController < ApplicationController
 
   def approve
     return redirect_to(visit_records_return_path, alert: "This visit is not pending at your approval level.") unless @visit_record.approvable_by?(current_user)
+    if current_user.district_coordinator? && !@visit_record.dc_approval_month_closed?
+      return redirect_to(visit_records_return_path, alert: "Visits of #{@visit_record.visit_date.strftime('%B %Y')} can be approved from #{@visit_record.dc_approval_opens_on.strftime('%d/%m/%Y')}, after the month closes.")
+    end
 
     @visit_record.approve!(current_user)
     redirect_to visit_records_return_path, notice: @visit_record.approved? ? "Visit approved successfully." : "Visit sent to Assistant Admin approval."
@@ -113,7 +145,7 @@ class VisitRecordsController < ApplicationController
     @shgs = limited_filter_records(visit_filter_shgs, filter_param_values(:shg_id))
   end
 
-  def filtered_visit_records(include_attachments: true)
+  def filtered_visit_records(include_attachments: true, one_per_member: true)
     visits = visible_visit_records.where(active: true)
       .includes(:product, :shg_member, :created_by, :dc_approved_by, :assistant_approved_by, shg: [ :state, :district, :block, :village ])
     visits = visits.with_attached_photo if include_attachments
@@ -142,7 +174,7 @@ class VisitRecordsController < ApplicationController
     visits = visits.where(shg_id: shg_ids) if shg_ids.present?
     visits = visits.where(approval_status: approval_statuses) if approval_statuses.present?
     visits = search_visits(visits)
-    deduplicate_visits_by_member(visits)
+    one_per_member ? deduplicate_visits_by_member(visits) : visits
   end
 
   def search_visits(visits)
@@ -220,7 +252,7 @@ class VisitRecordsController < ApplicationController
   def stream_visits_csv(visits)
     stream_csv("visit-records-#{Date.current}.csv") do |stream|
       stream << CSV.generate_line([
-        "Visit Date", "Visit No.", "State", "District", "Block", "Village", "SHG", "Member", "Loan No",
+        "Visit Date", "Visit No.", "State", "District", "Block", "Village", "SHG", "Member", "Spouse/Father Name", "Loan No",
         "Work/Activity", "Mobile", "Office Location", "Borrower Short Address", "Product", "Purpose", "Observations", "Approval",
         "Created By", "DC Approval", "Assistant Approval", "Remarks"
       ])
@@ -235,6 +267,7 @@ class VisitRecordsController < ApplicationController
           visit.village.name,
           visit.shg.name,
           visit.shg_member.name,
+          visit.spouse_father_name_shown,
           visit.shg_member.loan_no,
           visit.shg_member.work_activity_name,
           visit.shg_member.mobile,
@@ -277,7 +310,7 @@ class VisitRecordsController < ApplicationController
   end
 
   def visit_record_params
-    params.require(:visit_record).permit(:block_id, :village_id, :shg_id, :shg_member_id, :product_id, :visit_date, :purpose, :observations, :photo, :active)
+    params.require(:visit_record).permit(:block_id, :village_id, :shg_id, :shg_member_id, :product_id, :spouse_father_name, :visit_date, :purpose, :observations, :photo, :active)
   end
 
   def visit_records_return_params

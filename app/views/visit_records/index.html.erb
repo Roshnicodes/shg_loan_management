@@ -6,6 +6,7 @@
     <div><p class="eyebrow">Field Visits</p><h2>Visit Work</h2></div>
     <div class="action-row">
       <%= link_to "Download CSV", export_visit_records_path(request.query_parameters), class: "secondary-link" %>
+      <%= link_to "Visit Report Excel", report_export_visit_records_path(request.query_parameters), class: "secondary-link" %>
       <% if can_bulk_delete_records? %>
         <%= form_with url: bulk_disable_visit_records_path(request.query_parameters), method: :patch, id: "bulk-disable-visits" do |form| %>
           <%= form.submit "Disable Selected", class: "warning-link", data: { turbo_confirm: "Disable selected visits?" } %>
@@ -152,6 +153,7 @@
                           <h4>Member</h4>
                           <dl class="compact-detail-list">
                             <dt>Name</dt><dd><%= visit.shg_member.name %></dd>
+                            <dt>Spouse/Father</dt><dd><%= visit.spouse_father_name_shown.presence || "-" %></dd>
                             <dt>Loan No</dt><dd><%= visit.shg_member.loan_no.presence || "-" %></dd>
                             <dt>Mobile</dt><dd><%= visit.shg_member.mobile.presence || "-" %></dd>
                             <dt>Address</dt><dd><%= visit.shg.borrower_address || "-" %></dd>
@@ -179,7 +181,11 @@
 
                     <% if can_approve_visit?(visit) %>
                       <div class="modal-approval-bar">
-                        <%= button_to "Approve", approve_visit_record_path(visit, index_params), method: :patch, class: "success-link" %>
+                        <% if current_user&.district_coordinator? && !visit.dc_approval_month_closed? %>
+                          <span class="muted-cell">Approve from <%= visit.dc_approval_opens_on.strftime("%d/%m/%Y") %></span>
+                        <% else %>
+                          <%= button_to "Approve", approve_visit_record_path(visit, index_params), method: :patch, class: "success-link" %>
+                        <% end %>
                         <%= form_with url: return_for_correction_visit_record_path(visit, index_params), method: :patch, class: "modal-approval-form" do |form| %>
                           <%= form.text_field :approval_remarks, placeholder: "Return remarks" %>
                           <%= form.submit "Return", class: "warning-link" %>

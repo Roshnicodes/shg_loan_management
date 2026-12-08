@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
 export default class extends Controller {
-  static targets = ["block", "village", "shg", "member", "product", "productName"]
+  static targets = ["block", "village", "shg", "member", "product", "productName", "spouseName"]
 
   connect() {
     this.villageOptions = this.cloneOptions(this.villageTarget)
@@ -34,7 +34,15 @@ export default class extends Controller {
 
   memberChanged() {
     this.mapProductFromMember(true)
+    this.fillSpouseName()
     this.filterAll()
+  }
+
+  // Shows the selected member's spouse/father name; it can still be edited.
+  fillSpouseName() {
+    if (!this.hasSpouseNameTarget) return
+
+    this.spouseNameTarget.value = this.memberTarget.selectedOptions[0]?.dataset.spouseFatherName || ""
   }
 
   filterAll() {

@@ -28,6 +28,8 @@ class ShgLoan < ApplicationRecord
   validates :loan_term_type, inclusion: { in: TERM_TYPES }
   validates :principal_amount, numericality: { greater_than: 0 }
   validates :interest_percent, numericality: { greater_than_or_equal_to: 0, allow_blank: true }
+  # A member has one active loan; checked when a loan is added, made active or moved.
+  validate :one_active_loan_per_member, if: -> { active? && (new_record? || will_save_change_to_active? || will_save_change_to_shg_member_id?) }
   # Only checked when the date is entered or changed, so older loans (e.g. the
   # 2024 import) can still be edited without touching their date. When the date
   # comes from the SHG linkage date, that date is checked on the SHG instead.
@@ -308,6 +310,13 @@ class ShgLoan < ApplicationRecord
   # The disbursement date is the SHG linkage date (Shg keeps them in step).
   def sync_distribution_date_from_shg
     self.distribution_date = shg.linkage_date if shg&.linkage_date.present?
+  end
+
+  def one_active_loan_per_member
+    return if shg_member_id.blank?
+    return unless ShgLoan.where(shg_member_id: shg_member_id, active: true).where.not(id: id).exists?
+
+    errors.add(:shg_member, "already has an active loan")
   end
 
   def distribution_date_not_before_minimum

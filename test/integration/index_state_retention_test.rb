@@ -647,6 +647,8 @@ class IndexStateRetentionTest < ActionDispatch::IntegrationTest
 
   test "dc approval keeps page after product code is set" do
     @loan.update_columns(product_id: @product.id)
+    # DCs approve a month's data after the month closes.
+    @shg.update_columns(linkage_date: Date.current.prev_month)
     login_as(@dc)
 
     patch approve_shg_path(@shg, page: 4, approval_status: "pending_dc")

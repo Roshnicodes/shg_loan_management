@@ -20,6 +20,7 @@ class VisitRecord < ApplicationRecord
   before_validation :set_default_status, on: :create
   before_validation :set_product_from_member_loan, if: -> { product.blank? && shg_member.present? }
   before_validation :set_visit_number, on: :create
+  before_validation :set_spouse_father_name_from_member, if: -> { spouse_father_name.blank? && shg_member.present? }
 
   validates :visit_date, :purpose, :observations, presence: true
   validates :visit_number, numericality: { only_integer: true, greater_than: 0 }
@@ -40,8 +41,20 @@ class VisitRecord < ApplicationRecord
   def pending_assistant? = approval_status == "pending_assistant"
   def approved? = approval_status == "approved"
   def approval_label = approval_status.to_s.titleize
+  def approval_month_date = visit_date
+
+  # A DC approves a month's data only after that month has closed
+  # (the record's month is before the current month).
+  def dc_approval_month_closed?(as_of = Date.current)
+    approval_month_date.blank? || approval_month_date < as_of.beginning_of_month
+  end
+
+  def dc_approval_opens_on
+    approval_month_date&.next_month&.beginning_of_month
+  end
   def block_id = @block_id.presence || village&.block_id || shg&.block_id
   def visit_label = "Visit #{visit_number}"
+  def spouse_father_name_shown = spouse_father_name.presence || shg_member&.spouse_father_name
 
   def approve!(user)
     raise ActiveRecord::RecordInvalid, self unless approvable_by?(user)
@@ -201,5 +214,10 @@ class VisitRecord < ApplicationRecord
     return if photo.blob.byte_size <= 5.megabytes
 
     errors.add(:photo, "must be 5 MB or smaller")
+  end
+
+  # Captured with the visit; taken from the member when not entered.
+  def set_spouse_father_name_from_member
+    self.spouse_father_name = shg_member.spouse_father_name
   end
 end

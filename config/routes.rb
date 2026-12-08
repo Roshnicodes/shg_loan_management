@@ -85,6 +85,7 @@ Rails.application.routes.draw do
   resources :visit_records do
     collection do
       get :export
+      get :report_export
       patch :bulk_disable
       delete :bulk_destroy
     end

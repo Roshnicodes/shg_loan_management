@@ -327,6 +327,35 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_equal 0, loan.shg_loan_emis.sum(:paid_amount), "recorded payments are not changed"
   end
 
+  test "visit report excel counts visits month-wise for each CRP and DC" do
+    crp = User.create!(name: "Visit CRP", email: "visit-crp@example.com", login_id: "256", mobile: "9876543256",
+      user_type: UserType.create!(name: "Visit CRP Type", code: "CRP", level: "village"), state: @state, district: @district, password: "secret123", active: true)
+    dc = User.create!(name: "Visit DC", email: "visit-dc@example.com", login_id: "257", mobile: "9876543257",
+      user_type: UserType.create!(name: "Visit DC Type", code: "DIST_COORDINATOR", level: "district"), state: @state, district: @district, password: "secret123", active: true)
+    member = ShgMember.create!(
+      shg: @shg, occupation: Occupation.create!(name: "Visit Occupation"), activity: Activity.create!(name: "Visit Activity"),
+      name: "Visited Member", spouse_father_name: "Visited Spouse", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543292", monthly_income: 10_000, aadhaar_no: "123456789092"
+    )
+    [ [ crp, Date.new(2026, 10, 3) ], [ crp, Date.new(2026, 10, 20) ], [ crp, Date.new(2026, 11, 4) ], [ dc, Date.new(2026, 11, 9) ] ].each do |user, date|
+      visit = VisitRecord.new(shg: @shg, village: @village, shg_member: member, created_by: user, visit_date: date, purpose: "Check", observations: "Ok")
+      visit.save!(validate: false)
+    end
+    login_as(@admin)
+
+    get report_export_visit_records_path
+    assert_response :success
+    rows = CSV.parse(response.body, headers: true)
+    assert_equal [ "Role", "Name", "Login ID", "Districts", "Oct 2026", "Nov 2026", "Total Visits" ], rows.headers
+
+    crp_row = rows.find { |row| row["Name"] == "Visit CRP" }
+    dc_row = rows.find { |row| row["Name"] == "Visit DC" }
+    assert_equal [ "CRP", "2", "1", "3" ], [ crp_row["Role"], crp_row["Oct 2026"], crp_row["Nov 2026"], crp_row["Total Visits"] ]
+    assert_equal [ "DC", "0", "1", "1" ], [ dc_row["Role"], dc_row["Oct 2026"], dc_row["Nov 2026"], dc_row["Total Visits"] ]
+    assert rows.find { |row| row["Name"] == "Total CRP" }
+    assert rows.find { |row| row["Name"] == "Total DC" }
+  end
+
   test "loans page has the collection excel month form" do
     login_as(@admin)
 

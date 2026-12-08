@@ -99,6 +99,9 @@ class ShgsController < ApplicationController
 
   def approve
     return redirect_to(results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), alert: "This SHG is not pending at your approval level.") unless @shg.approvable_by?(current_user)
+    if current_user&.district_coordinator? && !@shg.dc_approval_month_closed?
+      return redirect_to(results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), alert: "SHGs linked in #{@shg.linkage_date.strftime('%B %Y')} can be approved from #{@shg.dc_approval_opens_on.strftime('%d/%m/%Y')}, after the month closes.")
+    end
     if current_user&.district_coordinator? && !@shg.ready_for_approval?
       return redirect_to(results_redirect_path(:shgs_path, SHG_INDEX_PARAMS), alert: "At least one active SHG member loan is required before DC approval.")
     end
