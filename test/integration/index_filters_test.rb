@@ -382,6 +382,28 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_not_includes names, "Other Visit DC"
   end
 
+  test "visits list and form show the member's work/activity and spouse name" do
+    member = ShgMember.create!(
+      shg: @shg, occupation: Occupation.create!(name: "Work Occupation"), activity: Activity.create!(name: "Work Activity"),
+      name: "Work Member", spouse_father_name: "Work Spouse", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543294", monthly_income: 10_000, aadhaar_no: "123456789094", work_activity: "Toilet Pit Repair"
+    )
+    visit = VisitRecord.new(shg: @shg, village: @village, shg_member: member, created_by: @admin, visit_date: Date.new(2026, 11, 2), purpose: "Check", observations: "Ok")
+    visit.save!(validate: false)
+    login_as(@admin)
+
+    get visit_records_path
+    assert_response :success
+    assert_select "th", text: "Work/Activity"
+    assert_select "th", text: "Spouse/Father Name"
+    assert_select "td", text: "Toilet Pit Repair"
+    assert_select "td", text: "Work Spouse"
+
+    get edit_visit_record_path(visit)
+    assert_response :success
+    assert_select "input[readonly][data-visit-select-target='workActivity'][value='Toilet Pit Repair']"
+  end
+
   test "loans page has the collection excel month form" do
     login_as(@admin)
 

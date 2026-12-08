@@ -51,7 +51,9 @@
           <th>Visit Date</th>
           <th>Visit No.</th>
           <th>Village / SHG / Member</th>
+          <th>Spouse/Father Name</th>
           <th>Product</th>
+          <th>Work/Activity</th>
           <th>Photo</th>
           <th>Approval</th>
           <th>Status</th>
@@ -72,7 +74,9 @@
               <%= link_to visit.shg.display_name, visit.shg %><br>
               <small><%= visit.shg_member.name %></small>
             </td>
+            <td><%= visit.spouse_father_name_shown.presence || "-" %></td>
             <td><%= product_code_label(visit.product) %></td>
+            <td><%= visit.work_activity_shown.presence || "-" %></td>
             <td>
               <% if visit.photo.attached? %>
                 <% if visit.photo.image? %>
@@ -154,6 +158,7 @@
                           <dl class="compact-detail-list">
                             <dt>Name</dt><dd><%= visit.shg_member.name %></dd>
                             <dt>Spouse/Father</dt><dd><%= visit.spouse_father_name_shown.presence || "-" %></dd>
+                            <dt>Work/Activity</dt><dd><%= visit.work_activity_shown.presence || "-" %></dd>
                             <dt>Loan No</dt><dd><%= visit.shg_member.loan_no.presence || "-" %></dd>
                             <dt>Mobile</dt><dd><%= visit.shg_member.mobile.presence || "-" %></dd>
                             <dt>Address</dt><dd><%= visit.shg.borrower_address || "-" %></dd>

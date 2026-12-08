@@ -147,7 +147,7 @@ class VisitRecordsController < ApplicationController
 
   def filtered_visit_records(include_attachments: true, one_per_member: true)
     visits = visible_visit_records.where(active: true)
-      .includes(:product, :shg_member, :created_by, :dc_approved_by, :assistant_approved_by, shg: [ :state, :district, :block, :village ])
+      .includes(:product, :created_by, :dc_approved_by, :assistant_approved_by, shg_member: :activity, shg: [ :state, :district, :block, :village ])
     visits = visits.with_attached_photo if include_attachments
 
     visits = apply_month_filter(visits)

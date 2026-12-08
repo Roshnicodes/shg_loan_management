@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
 export default class extends Controller {
-  static targets = ["block", "village", "shg", "member", "product", "productName", "spouseName"]
+  static targets = ["block", "village", "shg", "member", "product", "productName", "spouseName", "workActivity"]
 
   connect() {
     this.villageOptions = this.cloneOptions(this.villageTarget)
@@ -43,6 +43,7 @@ export default class extends Controller {
     if (!this.hasSpouseNameTarget) return
 
     this.spouseNameTarget.value = this.memberTarget.selectedOptions[0]?.dataset.spouseFatherName || ""
+    if (this.hasWorkActivityTarget) this.workActivityTarget.value = this.memberTarget.selectedOptions[0]?.dataset.workActivity || ""
   }
 
   filterAll() {

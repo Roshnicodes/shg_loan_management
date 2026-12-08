@@ -55,6 +55,8 @@ class VisitRecord < ApplicationRecord
   def block_id = @block_id.presence || village&.block_id || shg&.block_id
   def visit_label = "Visit #{visit_number}"
   def spouse_father_name_shown = spouse_father_name.presence || shg_member&.spouse_father_name
+  # Same Work/Activity the SHG loan shows for this member.
+  def work_activity_shown = shg_member&.work_activity_name
 
   def approve!(user)
     raise ActiveRecord::RecordInvalid, self unless approvable_by?(user)
