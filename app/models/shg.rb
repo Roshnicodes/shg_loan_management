@@ -46,6 +46,14 @@ class Shg < ApplicationRecord
   def approved? = approval_status == "approved"
   def approval_label = approval_status.to_s.titleize
   def approval_month_date = linkage_date
+  # Once a DC has approved (pending Assistant Admin or approved), CRPs can no
+  # longer correct the SHG, its members or loans. CRP_EDIT_AFTER_DC_APPROVAL=1
+  # turns the temporary edit access back on.
+  def locked_for_crp?
+    return false if ENV["CRP_EDIT_AFTER_DC_APPROVAL"] == "1"
+
+    pending_assistant? || approved?
+  end
 
   # A DC approves a month's data only after that month has closed
   # (the record's month is before the current month).

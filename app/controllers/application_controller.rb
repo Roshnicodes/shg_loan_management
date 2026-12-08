@@ -76,7 +76,7 @@ class ApplicationController < ActionController::Base
 
   def can_manage_shg?(shg)
     return false unless can_manage_records? && shg
-    return crp_can_manage_shg?(shg) if current_user&.crp?
+    return !shg.locked_for_crp? && crp_can_manage_shg?(shg) if current_user&.crp?
 
     current_user&.admin? || current_user&.district_coordinator? || current_user&.assistant_admin?
   end
@@ -87,7 +87,11 @@ class ApplicationController < ActionController::Base
 
   def can_manage_shg_loan?(loan)
     return false unless can_manage_records? && loan
-    return loan.created_by_id == current_user.id || can_manage_shg?(loan.shg) if current_user&.crp?
+    if current_user&.crp?
+      return false if loan.shg&.locked_for_crp?
+
+      return loan.created_by_id == current_user.id || can_manage_shg?(loan.shg)
+    end
 
     current_user&.admin? || current_user&.assistant_admin? || current_user&.district_coordinator?
   end
@@ -153,11 +157,17 @@ class ApplicationController < ActionController::Base
   end
 
   def require_shg_manage_permission!
-    redirect_back fallback_location: shgs_path, alert: "This SHG is not editable for your login." unless can_manage_shg?(@shg)
+    return if can_manage_shg?(@shg)
+
+    alert = current_user&.crp? && @shg&.locked_for_crp? ? "DC has approved this SHG, so it cannot be corrected from a CRP login." : "This SHG is not editable for your login."
+    redirect_back fallback_location: shgs_path, alert: alert
   end
 
   def require_shg_member_manage_permission!
-    redirect_back fallback_location: shg_members_path, alert: "This SHG member is not editable for your login." unless can_manage_shg_member?(@member)
+    return if can_manage_shg_member?(@member)
+
+    alert = current_user&.crp? && @member&.shg&.locked_for_crp? ? "DC has approved this SHG, so its members cannot be corrected from a CRP login." : "This SHG member is not editable for your login."
+    redirect_back fallback_location: shg_members_path, alert: alert
   end
 
   def require_visit_manage_permission!

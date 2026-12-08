@@ -753,6 +753,7 @@ class IndexStateRetentionTest < ActionDispatch::IntegrationTest
   end
 
   test "crp can edit approved shg member and loan while temporary edit access is enabled" do
+    ENV["CRP_EDIT_AFTER_DC_APPROVAL"] = "1"
     @loan.update_columns(product_id: @product.id)
     @shg.update!(
       approval_status: "approved",
@@ -832,6 +833,29 @@ class IndexStateRetentionTest < ActionDispatch::IntegrationTest
     }
     assert_redirected_to "#{shg_loans_path(page: 4, block_id: @block.id)}#results"
     assert_equal 14_000.to_d, @loan.reload.principal_amount
+  ensure
+    ENV.delete("CRP_EDIT_AFTER_DC_APPROVAL")
+  end
+
+  test "crp cannot correct shg, member or loan after dc approval" do
+    @loan.update_columns(product_id: @product.id)
+    @shg.update_columns(approval_status: "pending_assistant", dc_approved_by_id: @dc.id, dc_approved_at: Time.current)
+    login_as(@crp)
+
+    get shgs_path(block_id: @block.id)
+    assert_select "a[href*='#{edit_shg_path(@shg)}']", false
+    get edit_shg_path(@shg)
+    assert_response :redirect
+
+    get edit_shg_member_path(@member)
+    assert_response :redirect
+
+    get edit_shg_loan_path(@loan)
+    assert_response :redirect
+    assert_includes flash[:alert].to_s, "DC has approved this loan"
+
+    patch shg_loan_path(@loan), params: { shg_loan: { principal_amount: 99_000 } }
+    assert_not_equal 99_000, @loan.reload.principal_amount.to_i
   end
 
   private
