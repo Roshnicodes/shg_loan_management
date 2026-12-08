@@ -272,7 +272,8 @@ class ApplicationController < ActionController::Base
 
   def visible_visit_records
     relation = VisitRecord.includes(:village, :shg, :shg_member, :product, :created_by, :dc_approved_by, :assistant_approved_by)
-    return relation.where(created_by: current_user).or(relation.where(shg_id: visible_shgs.select(:id))) if current_user&.crp?
+    # A CRP sees only the visits they made, not visits by DCs or other CRPs.
+    return relation.where(created_by: current_user) if current_user&.crp?
     return relation if current_user&.admin? || current_user&.assistant_admin? || readonly_admin?
     if current_user&.district_coordinator?
       return relation.none if current_user.office_district_ids.blank? && current_user.office_block_ids.blank?

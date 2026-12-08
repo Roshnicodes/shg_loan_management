@@ -356,6 +356,32 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert rows.find { |row| row["Name"] == "Total DC" }
   end
 
+  test "a CRP sees only their own visits" do
+    crp = User.create!(name: "Own Visit CRP", email: "own-visit-crp@example.com", login_id: "258", mobile: "9876543258",
+      user_type: UserType.create!(name: "Own Visit CRP Type", code: "CRP", level: "village"), state: @state, district: @district,
+      block: @block, village: @village, password: "secret123", active: true)
+    dc = User.create!(name: "Other Visit DC", email: "other-visit-dc@example.com", login_id: "259", mobile: "9876543259",
+      user_type: UserType.create!(name: "Other Visit DC Type", code: "DIST_COORDINATOR", level: "district"), state: @state, district: @district, password: "secret123", active: true)
+    member = ShgMember.create!(
+      shg: @shg, occupation: Occupation.create!(name: "Own Occupation"), activity: Activity.create!(name: "Own Activity"),
+      name: "Own Visit Member", spouse_father_name: "Own Spouse", gender: "Female", dob: Date.new(1990, 1, 1),
+      mobile: "9876543293", monthly_income: 10_000, aadhaar_no: "123456789093"
+    )
+    own = VisitRecord.new(shg: @shg, village: @village, shg_member: member, created_by: crp, visit_date: Date.new(2026, 11, 2), purpose: "CRP visit", observations: "Ok")
+    own.save!(validate: false)
+    other = VisitRecord.new(shg: @shg, village: @village, shg_member: member, created_by: dc, visit_date: Date.new(2026, 11, 3), purpose: "DC visit", observations: "Ok")
+    other.save!(validate: false)
+    login_as(crp)
+
+    get visit_record_path(other)
+    assert_response :redirect
+
+    get report_export_visit_records_path
+    names = CSV.parse(response.body, headers: true).map { |row| row["Name"] }
+    assert_includes names, "Own Visit CRP"
+    assert_not_includes names, "Other Visit DC"
+  end
+
   test "loans page has the collection excel month form" do
     login_as(@admin)
 
