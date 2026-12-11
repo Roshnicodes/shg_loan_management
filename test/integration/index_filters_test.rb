@@ -404,6 +404,23 @@ class IndexFiltersTest < ActionDispatch::IntegrationTest
     assert_select "input[readonly][data-visit-select-target='workActivity'][value='Toilet Pit Repair']"
   end
 
+  test "a DC sees the draft SHGs they created, but not other drafts" do
+    dc = User.create!(name: "Draft DC", email: "draft-dc@example.com", login_id: "260", mobile: "9876543260",
+      user_type: UserType.create!(name: "Draft DC Type", code: "DIST_COORDINATOR", level: "district"), state: @state, district: @district, password: "secret123", active: true)
+    @shg.update_columns(approval_status: "draft", created_by_id: dc.id)
+    @other_shg.update_columns(approval_status: "draft", created_by_id: @admin.id)
+    login_as(dc)
+
+    get shgs_path
+    assert_response :success
+    assert_select "td", text: /#{Regexp.escape(@shg.name)}/
+    assert_select "td", text: /#{Regexp.escape(@other_shg.name)}/, count: 0
+
+    get new_shg_member_path
+    assert_select "select[name='shg_member[shg_id]'] option[value='#{@shg.id}']"
+    assert_select "select[name='shg_member[shg_id]'] option[value='#{@other_shg.id}']", false
+  end
+
   test "loans page has the collection excel month form" do
     login_as(@admin)
 

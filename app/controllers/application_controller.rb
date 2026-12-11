@@ -229,7 +229,9 @@ class ApplicationController < ActionController::Base
       elsif current_user.office_block_ids.present?
         relation = relation.where(block_id: current_user.office_block_ids)
       end
-      return relation.where.not(approval_status: "draft")
+      # Drafts are hidden from DCs, except the ones the DC created themselves,
+      # so they can add members and loans to them.
+      return relation.where.not(approval_status: "draft").or(relation.where(created_by_id: current_user.id))
     end
 
     relation.none
